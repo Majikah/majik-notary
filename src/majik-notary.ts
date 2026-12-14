@@ -5,10 +5,7 @@
  * ./protocol and chain-specific RPC code lives under ./chains.
  */
 
-import {
-  HASH_ALGORITHM_ID,
-  MajikSignature,
-} from "@majikah/majik-signature";
+import { MajikSignature } from "@majikah/majik-signature";
 import type {
   ChainAnchorV2,
   HashEntry,
@@ -26,7 +23,11 @@ import {
   submitTransaction,
   toKitSignature,
 } from "./chains/solana/index.js";
-import { buildMemoV1, parseMemoV1 } from "./protocol/v1/memo.js";
+import {
+  buildMemoV1,
+} from "./protocol/v1/memo.js";
+import { buildMemoV2 } from "./protocol/v2/memo.js";
+import { resolveAnchorMemo } from "./protocol/verify-memo.js";
 import {
   getNotaryAnchorVersion,
   normalizeAnchor as normalizeAnchorProtocol,
@@ -36,60 +37,29 @@ import {
 /** Latest V2 anchor or historical V1 anchor accepted by verification APIs. */
 export type NotaryAnchor = ChainAnchorV2 | MajikChainAnchor;
 
-/**
- * Resolve the exact memo bytes that must exist on-chain.
- *
- * The receipt digest is already normalized. A valid historical V1 memo is
- * preserved byte-for-byte (including uppercase hex) because it is part of the
- * transaction's immutable message. New V2 records use the SDK's canonical
- * lowercase V1 memo until a separately versioned memo protocol is introduced.
- */
-function expectedMemoForAnchor(
-  anchor: ChainAnchorV2,
-): { memo: string } | { reason: string } {
-  const parsedMemo = parseMemoV1(anchor.memo);
-
-  if (parsedMemo) {
-    if (
-      anchor.digest.alg !== HASH_ALGORITHM_ID.SHA3_512 ||
-      parsedMemo.digest !== anchor.digest.hash
-    ) {
-      return {
-        reason: "Embedded V1 memo does not match its algorithm-tagged seal digest",
-      };
-    }
-
-    return { memo: anchor.memo };
-  }
-
-  try {
-    const canonicalMemo = buildMemoV1(anchor.digest);
-    if (anchor.memo !== canonicalMemo) {
-      return {
-        reason:
-          "Embedded V2 memo does not match its algorithm-tagged seal digest",
-      };
-    }
-    return { memo: canonicalMemo };
-  } catch (error) {
-    return {
-      reason:
-        error instanceof Error
-          ? error.message
-          : "Unsupported seal digest for the deployed Notary memo protocol",
-    };
-  }
-}
-
 /** Public API for Solana-based chain anchoring of Majik Signature files. */
 export class MajikNotary {
   /**
-   * Build the current deployed V1 on-chain memo.
+   * Build the current V2 algorithm-tagged on-chain memo.
    *
-   * The memo wire protocol is independently versioned from the anchor receipt
-   * schema. V1 currently supports SHA3-512 only.
+   * Bare 128-character hexadecimal strings remain a compatibility input and
+   * are interpreted as SHA3-512. Prefer HashEntry or MajikHash inputs.
    */
   static buildMemo(
+    sealHash: string | HashEntry | MajikHash,
+  ): MajikChainAnchorMemo {
+    return buildMemoV2(sealHash);
+  }
+
+  /** Build an explicit V2 memo, independent of the current default alias. */
+  static buildMemoV2(
+    sealHash: string | HashEntry | MajikHash,
+  ): MajikChainAnchorMemo {
+    return buildMemoV2(sealHash);
+  }
+
+  /** Build the immutable historical V1 SHA3-512 memo for compatibility. */
+  static buildMemoV1(
     sealHash: string | HashEntry | MajikHash,
   ): MajikChainAnchorMemo {
     return buildMemoV1(sealHash);
@@ -150,7 +120,7 @@ export class MajikNotary {
       };
     }
 
-    const expected = expectedMemoForAnchor(canonicalAnchor);
+    const expected = resolveAnchorMemo(canonicalAnchor);
     if ("reason" in expected) {
       return { valid: false, reason: expected.reason };
     }
@@ -235,7 +205,7 @@ export class MajikNotary {
       );
     }
 
-    const memo = buildMemoV1(sealInfo.hash);
+    const memo = buildMemoV2(sealInfo.hash);
     const built = await buildRegisterTransaction(memo, feePayerSigner, rpc);
     const txSignature = await submitTransaction(built, rpc);
 

@@ -9,8 +9,11 @@ import type {
 } from "@majikah/majik-signature";
 
 import {
+  buildMemo,
   getNotaryAnchorVersion,
   LATEST_NOTARY_ANCHOR_VERSION,
+  LATEST_NOTARY_MEMO_VERSION,
+  parseMemoV2,
   normalizeAnchor,
   normalizeAnchors,
 } from "../src/protocol/index.js";
@@ -38,8 +41,17 @@ const legacyAnchor: MajikChainAnchor = {
 };
 
 describe("Notary protocol versioning", () => {
-  it("declares V2 as the latest canonical anchor schema", () => {
+  it("declares receipt and memo V2 independently as the current protocols", () => {
     expect(LATEST_NOTARY_ANCHOR_VERSION).toBe(2);
+    expect(LATEST_NOTARY_MEMO_VERSION).toBe(2);
+  });
+
+  it("uses the V2 memo builder as the default protocol export", () => {
+    const digest = {
+      alg: HASH_ALGORITHM_ID.SHA_256,
+      hash: "ab".repeat(32),
+    };
+    expect(parseMemoV2(buildMemo(digest))?.digest).toEqual(digest);
   });
 
   it("detects historical V1 and current V2 anchor shapes", () => {
