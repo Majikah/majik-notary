@@ -10,15 +10,22 @@ import {
   createRpcClientByNetwork,
   fetchOnChainMemo,
   MajikNotary,
+  buildMemo,
+  buildMemoV1,
+  parseMemoV2,
   pollConfirmation,
   submitTransaction,
 } from "../src";
 
-import { buildMemo, extractSealHash } from "../src/core/memo";
+import { extractSealHash } from "../src/core/memo";
 
 import { MEMO_PROGRAM_ADDRESS, NOTARY_CHAIN } from "../src/core/constants";
 
-import { MajikSignature, SEAL_HASH_HEX_LEN } from "@majikah/majik-signature";
+import {
+  HASH_ALGORITHM_ID,
+  MajikSignature,
+  SEAL_HASH_HEX_LEN,
+} from "@majikah/majik-signature";
 import type { ChainAnchorV2, HashEntry, MajikChainAnchor } from "@majikah/majik-signature";
 import { loadFixtureKey } from "./helpers/crypto";
 import { KeyPairSigner, Rpc, SolanaRpcApi, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
@@ -43,6 +50,7 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
   const TEST_SEAL_HASH = "A".repeat(SEAL_HASH_HEX_LEN);
 
   const TEST_MEMO = buildMemo(TEST_SEAL_HASH);
+  const TEST_V1_MEMO = buildMemoV1(TEST_SEAL_HASH);
 
   const TEST_RPC_URL = TEST_RPC_API_KEY
     ? `https://devnet.helius-rpc.com/?api-key=${TEST_RPC_API_KEY}`
@@ -81,23 +89,24 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
   });
 
   describe("Memo Utilities", () => {
-    it("should build the canonical memo", () => {
+    it("should build the current algorithm-tagged V2 memo", () => {
       const memo = buildMemo(TEST_SEAL_HASH);
+      const parsed = parseMemoV2(memo);
 
-      expect(memo).toBe(MajikSignature.buildChainAnchorMemo(TEST_SEAL_HASH));
+      expect(parsed?.version).toBe(2);
+      expect(parsed?.digest.alg).toBe(HASH_ALGORITHM_ID.SHA3_512);
+      expect(parsed?.digest.hash).toBe(TEST_SEAL_HASH.toLowerCase());
     });
 
-    it("should build deterministic memos", () => {
+    it("should build deterministic V2 memos", () => {
       expect(buildMemo(TEST_SEAL_HASH)).toBe(buildMemo(TEST_SEAL_HASH));
     });
 
-    it("should extract the original seal hash", () => {
-      const memo = buildMemo(TEST_SEAL_HASH);
-
-      expect(extractSealHash(memo)).toBe(TEST_SEAL_HASH.toLowerCase());
+    it("should retain explicit V1 construction and extraction", () => {
+      expect(extractSealHash(TEST_V1_MEMO)).toBe(TEST_SEAL_HASH.toLowerCase());
     });
 
-    it("should return null for an invalid memo prefix", () => {
+    it("should return null for an invalid V1 memo prefix", () => {
       expect(extractSealHash("INVALID_PREFIX:abcdef")).toBeNull();
     });
 
@@ -109,11 +118,8 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
       expect(extractSealHash("hello world")).toBeNull();
     });
 
-    it("should return an empty seal hash when only the domain prefix exists", () => {
-      // Generate a valid memo to safely get the prefix
-      const validMemo = buildMemo(TEST_SEAL_HASH);
-      const prefixOnlyMemo = validMemo.replace(TEST_SEAL_HASH.toLowerCase(), "");
-
+    it("should retain the historical empty V1 digest-prefix behavior", () => {
+      const prefixOnlyMemo = TEST_V1_MEMO.replace(TEST_SEAL_HASH.toLowerCase(), "");
       expect(extractSealHash(prefixOnlyMemo)).toBe("");
     });
   });
@@ -123,6 +129,8 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
       expect(MajikNotary.buildMemo(TEST_SEAL_HASH)).toBe(
         buildMemo(TEST_SEAL_HASH),
       );
+      expect(MajikNotary.buildMemoV1(TEST_SEAL_HASH)).toBe(TEST_V1_MEMO);
+      expect(MajikNotary.buildMemoV2(TEST_SEAL_HASH)).toBe(TEST_MEMO);
     });
   });
 
@@ -463,7 +471,7 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
       const memo = await fetchOnChainMemo(submittedSignature as any, rpc);
 
       expect(memo).not.toBeNull();
-      expect(extractSealHash(memo!)).toBe(TEST_SEAL_HASH.toLowerCase());
+      expect(parseMemoV2(memo!)?.digest.hash).toBe(TEST_SEAL_HASH.toLowerCase());
     });
 
     it("should return null for a nonexistent transaction", async () => {

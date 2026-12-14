@@ -11,7 +11,7 @@
 >
 > Majik Notary is under active development. Its public APIs and end-user workflows have not yet been officially released.
 
-Majik Notary anchors algorithm-tagged seal digests from files sealed with [@majikah/majik-signature](https://www.npmjs.com/package/@majikah/majik-signature). The current chain adapter is Solana and the deployed memo wire format is Notary Protocol V1.
+Majik Notary anchors algorithm-tagged seal digests from files sealed with [@majikah/majik-signature](https://www.npmjs.com/package/@majikah/majik-signature). The current chain adapter is Solana. New transactions use the algorithm-agile Notary Memo V2 format; historical V1 memo transactions remain verifiable.
 
 Majik Signature remains responsible for signing, sealing, and verifying files. Majik Notary submits a digest memo to the selected chain and embeds a confirmed V2 chain-anchor receipt. It never uploads file contents.
 
@@ -47,9 +47,11 @@ Majik Signature remains responsible for signing, sealing, and verifying files. M
         index.ts                   Version detection and normalization facade
         v1/
           anchor.ts                Historical receipt reader and V1 -> V2 migration
-          memo.ts                  Immutable on-chain memo protocol V1
+          memo.ts                  Immutable historical on-chain memo protocol V1
         v2/
           anchor.ts                Current algorithm-agile receipt validation
+          memo.ts                  Current algorithm-tagged on-chain memo protocol V2
+        verify-memo.ts              Version-aware receipt-to-memo validation
       chains/
         solana/
           constants.ts             Solana-specific chain and program constants
@@ -59,14 +61,14 @@ Majik Signature remains responsible for signing, sealing, and verifying files. M
         memo.ts                    Compatibility re-export
         solana.ts                  Compatibility re-export
 
-Anchor receipt schemas and on-chain memo formats are deliberately independent. The current receipt schema is V2, while the memo written by the current Solana adapter remains the deployed V1 memo contract. A future memo format can be introduced under a new protocol folder without changing the V1 parser or rewriting historical transactions.
+Anchor receipt schemas and on-chain memo formats are deliberately independent. The current receipt schema and new memo writer are both V2, but they are validated and migrated separately. The V1 memo parser remains immutable so historical transactions can still be verified without rewriting their committed bytes.
 
 ## How notarization works
 
 1. The application supplies an already-signed and sealed file.
 2. Notary recomputes and verifies the seal before spending a transaction fee.
 3. Notary obtains the algorithm-tagged digest from Signature V2.
-4. The V1 memo adapter builds the canonical memo supported by the deployed Solana contract.
+4. The V2 memo adapter builds a canonical algorithm-tagged memo for the selected registered hash algorithm.
 5. Notary submits the memo transaction and waits for confirmation.
 6. The confirmed transaction receipt is embedded using the current V2 anchor schema.
 
@@ -127,23 +129,39 @@ A V1 receipt stores chain, network, and an SHA3-512 digest inside payload. V2 st
 
 Migration validates the legacy memo against the recorded digest, lowercases the normalized digest, and preserves the original memo bytes, transaction signature, slot, block time, confirmation timestamp, and status. It does not submit a new transaction and does not rewrite the memo. Unknown future receipt versions are rejected rather than guessed; add an explicit migration adapter when a new version is introduced.
 
-### Memo protocol compatibility
+### Memo protocol V2 and historical V1 compatibility
 
-The currently deployed on-chain memo remains:
+New notarizations emit this algorithm-tagged wire format:
+
+    majik-notary-v-2:{namespaced-algorithm-id}:{lowercase-hex-digest}
+
+For example, a SHA-256 commitment is encoded as:
+
+    majik-notary-v-2:hash:sha-256:{64 lowercase hexadecimal characters}
+
+The algorithm identifier is part of the memo. V2 parsing delegates validation and digest-length enforcement to MajikHash, so algorithms registered by Majik Signature can be represented without guessing from the digest length. The V2 parser rejects unknown algorithms, malformed digest sizes, and non-canonical uppercase encodings.
+
+The root `buildMemo()` and `MajikNotary.buildMemo()` helpers now emit V2. Prefer passing an algorithm-tagged HashEntry or MajikHash. For source compatibility, a bare 128-character hexadecimal string is still interpreted as the historical SHA3-512 input, but new integrations should pass the algorithm explicitly.
+
+V1 remains a read-and-verify compatibility protocol:
 
     majik-notary-v-1:{128-character SHA3-512 digest}
 
-This wire format is intentionally unchanged so existing Solana transactions remain independently verifiable. The V1 memo builder accepts SHA3-512 only. A V2 anchor can carry an algorithm-tagged digest, but the current Solana memo adapter rejects digest algorithms that the deployed memo protocol cannot represent. Adding support for another digest algorithm requires a separately versioned memo protocol and new transaction format, not reinterpretation of V1.
+Use `buildMemoV1()` or `MajikNotary.buildMemoV1()` only when an integration explicitly needs to create a legacy V1 memo. Existing V1 receipts retain their exact original memo bytes and transaction signature; verification does not rewrite or re-submit historical evidence.
+
+Receipt versions and memo versions are independent. A V2 receipt may legitimately contain a V1 memo when it represents a historical transaction. Unknown future receipt or memo versions fail closed until an explicit parser and migration/verification path is added.
 
 ### Version-specific imports
 
 The package exposes explicit subpaths for integrations that need to work at a protocol boundary:
 
     import { buildMemoV1, parseMemoV1 } from "@majikah/majik-notary/protocol/v1";
+    import { buildMemoV2, parseMemoV2 } from "@majikah/majik-notary/protocol/v2";
+    import { buildMemo } from "@majikah/majik-notary";
     import { normalizeV2Anchor } from "@majikah/majik-notary/protocol/v2";
     import { createRpcClient } from "@majikah/majik-notary/chains/solana";
 
-The root package entry point remains the recommended stable API for most applications.
+The root package entry point emits the latest memo and receipt formats.
 
 ## Verify an anchor
 

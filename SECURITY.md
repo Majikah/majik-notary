@@ -13,19 +13,19 @@ Majik Notary creates public blockchain evidence that a particular Majik Signatur
 - verifies the stored seal commitment through Majik Signature before creating a new anchor;
 - normalizes historical Notary V1 receipts to the current V2 anchor-record schema;
 - delegates algorithm-tagged digest parsing to Majik Signature's registered hash implementations;
-- submits the deployed V1 memo format through the caller-supplied Solana RPC;
+- submits the algorithm-tagged V2 memo format for new notarizations while retaining V1 compatibility;
 - verifies the actual SPL Memo Program instruction, memo bytes, transaction signature status, and claimed digest.
 
 Majik Notary does **not** implement file signing, signer identity verification, encryption, key derivation, or private-key storage. Those responsibilities belong to the relevant Majik Signature, Majik Key, or application layers.
 
 ## Protocol and migration boundaries
 
-- **Receipt schema and memo wire format are separate versions.** Current receipts use the V2 ChainAnchorV2 shape while the deployed Solana memo remains Notary Memo V1. Do not infer one version from the other.
+- **Receipt schema and memo wire format are separate versions.** Current receipts and new memo writes use V2, but a V2 receipt may contain a historical V1 memo. Do not infer one version from the other.
 - **Historical V1 receipts are read-compatible.** The normalizer validates the legacy SHA3-512 digest and memo relationship, then creates a V2 representation.
 - **Committed evidence is immutable.** Migration preserves the exact original memo and transaction signature. Never rebuild or lowercase a memo when verifying a historical transaction.
 - **Normalization is not a new chain transaction.** It changes the in-memory receipt representation only. It does not rewrite a transaction, re-anchor a file, or claim a stronger historical algorithm.
 - **Unknown versions fail closed.** A future receipt or memo version must have an explicit parser, validator, and migration adapter before it is accepted.
-- **Digest agility does not imply memo support.** V2 receipts use Majik Signature's registered MajikHash algorithms. The currently deployed memo V1 contract supports SHA3-512 only; other algorithms must not be coerced into that format.
+- **V2 memo agility is registry-bound.** Memo V2 includes the namespaced algorithm ID and canonical digest. Parsing delegates algorithm and digest-size validation to MajikHash; unknown algorithms fail closed. V1 remains SHA3-512-only and must never be reinterpreted as V2.
 
 ## Trust boundaries and limitations
 
@@ -53,7 +53,7 @@ In scope:
 
 - seal-verification gates before creating an anchor;
 - strict version detection and V1-to-V2 receipt normalization;
-- canonical digest validation and memo protocol boundaries;
+- canonical digest validation, V1/V2 memo compatibility, and memo-to-receipt binding;
 - Solana Memo Program identification and memo decoding;
 - transaction submission and confirmation handling;
 - compatibility with historical V1 evidence and current V2 receipts;
