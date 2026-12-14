@@ -26,7 +26,7 @@ import {
   MajikSignature,
   SEAL_HASH_HEX_LEN,
 } from "@majikah/majik-signature";
-import type { ChainAnchorV2, HashEntry, MajikChainAnchor } from "@majikah/majik-signature";
+import type { ChainAnchorV2, HashEntry } from "@majikah/majik-signature";
 import { loadFixtureKey } from "./helpers/crypto";
 import { KeyPairSigner, Rpc, SolanaRpcApi, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
 import { MajikKey } from "@majikah/majik-key";
@@ -495,7 +495,7 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
   });
 
   describe("On-chain Verification", () => {
-    let anchor: MajikChainAnchor;
+    let anchor: ChainAnchorV2;
 
     beforeAll(async () => {
       const confirmation = await pollConfirmation(
@@ -504,15 +504,13 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
       );
 
       anchor = {
-        version: 1,
+        version: 2,
         id: crypto.randomUUID(),
-        payload: {
-          chain: NOTARY_CHAIN,
-          network: "devnet",
-          digest: {
-            algorithm: "SHA3-512",
-            value: TEST_SEAL_HASH,
-          },
+        chain: NOTARY_CHAIN,
+        network: "devnet",
+        digest: {
+          alg: HASH_ALGORITHM_ID.SHA3_512,
+          hash: TEST_SEAL_HASH.toLowerCase(),
         },
         memo: TEST_MEMO,
         txSignature: submittedSignature,
@@ -560,12 +558,9 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
       const result = await MajikNotary.verifyOnChain(
         {
           ...anchor,
-          payload: {
-            ...anchor.payload,
-            digest: {
-              ...anchor.payload.digest,
-              value: "f".repeat(SEAL_HASH_HEX_LEN), // Must be exactly 128 chars
-            },
+          digest: {
+            ...anchor.digest,
+            hash: "f".repeat(SEAL_HASH_HEX_LEN), // Must be exactly 128 chars
           },
         },
         rpc,
