@@ -1,8 +1,11 @@
 # Majik Notary
 
+
 [![Developed by Zelijah](https://img.shields.io/badge/Developed%20by-Zelijah-red?logo=github&logoColor=white&style=for-the-badge)](https://thezelijah.world) ![GitHub Sponsors](https://img.shields.io/github/sponsors/jedlsf?style=for-the-badge&label=Sponsors&link=https%3A%2F%2Fgithub.com%2Fsponsors%2Fjedlsf)
 
 ![npm](https://img.shields.io/npm/v/@majikah/majik-notary) ![npm downloads](https://img.shields.io/npm/dm/@majikah/majik-notary) [![Socket Badge](https://badge.socket.dev/npm/package/@majikah/majik-notary)](https://badge.socket.dev/npm/package/@majikah/majik-notary) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) ![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)
+
+[![IANA MJKMSG](https://img.shields.io/badge/IANA-vnd.majikah.mjksig-green?style=for-the-badge)](https://www.iana.org/assignments/media-types/application/vnd.majikah.mjksig)
 
 > Chain-neutral blockchain notarization for sealed Majik Signature files, with versioned memo protocols and pluggable chain adapters.
 
@@ -259,17 +262,26 @@ Contributions to protocol compatibility, chain adapters, documentation, and test
 
 ---
 
+## License
+
+[Apache-2.0](LICENSE) — free for personal and commercial use.
+
+---
+
 ## Author
 
 Developed by **Josef Elijah Fabian (Zelijah)** | [Majikah Solutions OPC](https://majikah.solutions/about)
 
-- **GitHub:** [Majikah](https://github.com/Majikah)
-- **Repository:** [Majik Notary](https://github.com/Majikah/majik-notary)
-- **Business Email:** [business@majikah.solutions](mailto:business@majikah.solutions)
-- **Website:** [majikah.solutions](https://majikah.solutions)
+**Developer**: [Josef Elijah Fabian](https://github.com/jedlsf)
+**GitHub**: [https://github.com/Majikah](https://github.com/Majikah)
+**Project Repository**: [https://github.com/Majikah/majik-notary](https://github.com/Majikah/majik-notary)
 
 ---
 
-## License
+## Contact
 
-[Apache-2.0](LICENSE) — free for personal and commercial use.
+- **Business Email**: [business@majikah.solutions](mailto:business@majikah.solutions)
+- **Official Website**: [https://www.thezelijah.world](https://www.thezelijah.world)
+- **Majikah Ecosystem**: [https://majikah.solutions](https://majikah.solutions)
+
+
