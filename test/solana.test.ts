@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  getBase58Encoder,
+  getBase58Decoder,
   type Rpc,
   type Signature,
   type SolanaRpcApi,
@@ -18,7 +18,7 @@ function mockRpc(transaction: unknown): Rpc<SolanaRpcApi> {
 }
 
 function instructionData(memo: string): string {
-  return getBase58Encoder().decode(new TextEncoder().encode(memo));
+  return getBase58Decoder().decode(new TextEncoder().encode(memo));
 }
 
 describe("fetchOnChainMemo", () => {
