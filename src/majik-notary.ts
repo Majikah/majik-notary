@@ -40,7 +40,9 @@ function expectedMemoForAnchor(
 ): { memo: string } | { reason: string } {
   if ("payload" in anchor) {
     if (anchor.payload.digest.algorithm !== "SHA3-512") {
-      return { reason: "Legacy Notary anchors must reference SHA3-512 digests" };
+      return {
+        reason: "Legacy Notary anchors must reference SHA3-512 digests",
+      };
     }
 
     const memoDigest = extractSealHash(anchor.memo);
@@ -48,7 +50,9 @@ function expectedMemoForAnchor(
       memoDigest === null ||
       memoDigest !== anchor.payload.digest.value.toLowerCase()
     ) {
-      return { reason: "Embedded V1 memo does not match its recorded seal digest" };
+      return {
+        reason: "Embedded V1 memo does not match its recorded seal digest",
+      };
     }
 
     return { memo: anchor.memo };
@@ -57,14 +61,18 @@ function expectedMemoForAnchor(
   try {
     const memo = buildMemo(anchor.digest);
     if (anchor.memo !== memo) {
-      return { reason: "Embedded V2 memo does not match its algorithm-tagged seal digest" };
+      return {
+        reason:
+          "Embedded V2 memo does not match its algorithm-tagged seal digest",
+      };
     }
     return { memo };
   } catch (error) {
     return {
-      reason: error instanceof Error
-        ? error.message
-        : "Unsupported seal digest for the current Notary memo protocol",
+      reason:
+        error instanceof Error
+          ? error.message
+          : "Unsupported seal digest for the current Notary memo protocol",
     };
   }
 }
@@ -77,7 +85,9 @@ export class MajikNotary {
    * The current on-chain memo protocol is V1 and therefore accepts only
    * SHA3-512 digests. Pass the algorithm-tagged V2 seal digest when possible.
    */
-  static buildMemo(sealHash: string | HashEntry | MajikHash): MajikChainAnchorMemo {
+  static buildMemo(
+    sealHash: string | HashEntry | MajikHash,
+  ): MajikChainAnchorMemo {
     return buildMemo(sealHash);
   }
 
@@ -109,7 +119,8 @@ export class MajikNotary {
     if (onChainMemo === null) {
       return {
         valid: false,
-        reason: "Transaction not found or no valid SPL Memo instruction exists on-chain",
+        reason:
+          "Transaction not found or no valid SPL Memo instruction exists on-chain",
       };
     }
     if (onChainMemo !== expected.memo) {
@@ -153,14 +164,20 @@ export class MajikNotary {
       timeoutMs?: number;
     },
   ): Promise<{ blob: Blob; anchor: ChainAnchorV2 }> {
-    if (!options || (options.network !== "devnet" && options.network !== "mainnet-beta")) {
-      throw new TypeError("A supported Solana network must be supplied explicitly");
+    if (
+      !options ||
+      (options.network !== "devnet" && options.network !== "mainnet-beta")
+    ) {
+      throw new TypeError(
+        "A supported Solana network must be supplied explicitly",
+      );
     }
 
     const sealVerification = await MajikSignature.verifySeal(file);
     if (!sealVerification.valid) {
       throw new Error(
-        sealVerification.reason ?? "Cannot notarize a file with an invalid or missing seal",
+        sealVerification.reason ??
+          "Cannot notarize a file with an invalid or missing seal",
       );
     }
 
@@ -171,7 +188,9 @@ export class MajikNotary {
 
     const sealInfo = await MajikSignature.getSealInfo(file);
     if (!sealInfo) {
-      throw new Error("Invariant violated: verified seal metadata could not be read");
+      throw new Error(
+        "Invariant violated: verified seal metadata could not be read",
+      );
     }
 
     // Signature validates the algorithm and creates the unchanged memo format.
