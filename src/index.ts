@@ -1,11 +1,13 @@
 /**
  * Stable package entry point.
  *
- * Keep the existing root exports while exposing protocol-versioned helpers
- * and chain adapters through explicit, documented subpath entry points.
+ * Chain protocols and their adapters are independent. Solana is registered as
+ * the built-in adapter; applications can register additional adapters.
  */
 
 export * from "./protocol/index.js";
+export * from "./chains/index.js";
 export * from "./chains/solana/constants.js";
 export * from "./chains/solana/index.js";
+export * from "./chains/solana/adapter.js";
 export * from "./majik-notary.js";
