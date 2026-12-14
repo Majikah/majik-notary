@@ -48,6 +48,13 @@ export type {
   NotaryMemoDigestInput,
   ParsedNotaryMemoV2,
 } from "./v2/memo.js";
+/**
+ * Validate and canonicalize a current V2 anchor receipt.
+ *
+ * @param input - Untrusted V2 receipt-like value.
+ * @returns A frozen canonical V2 anchor.
+ * @throws {TypeError} If the receipt fields or algorithm-tagged digest are invalid.
+ */
 export { normalizeV2AnchorInternal as normalizeV2Anchor };
 
 /** Latest anchor-record schema currently emitted by Majik Notary. */

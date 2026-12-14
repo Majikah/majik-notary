@@ -31,7 +31,7 @@ The package depends on `@majikah/majik-signature` for seal verification, algorit
 
 | Import | Purpose |
 | --- | --- |
-| `@majikah/majik-notary` | Stable root API, facade, protocol helpers, registry, and built-in Solana exports |
+| `@majikah/majik-notary` | Main package entry point, facade, protocol helpers, registry, and built-in Solana exports |
 | `@majikah/majik-notary/protocol` | Version detection, memo parsing, and receipt normalization |
 | `@majikah/majik-notary/protocol/v1` | Historical V1 memo construction/parsing and receipt migration |
 | `@majikah/majik-notary/protocol/v2` | Current V2 memo construction/parsing and receipt validation |

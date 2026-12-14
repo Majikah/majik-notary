@@ -46,7 +46,11 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "API_REFERENCE.md",
+    "SECURITY.md",
+    "LICENSE"
   ],
   "repository": {
     "type": "git",
