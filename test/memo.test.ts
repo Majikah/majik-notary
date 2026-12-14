@@ -1,24 +1,51 @@
-import { describe, it, expect } from "vitest";
-import { buildMemo, extractSealHash } from "../src/core/memo";
-import { MAJIK_NOTARY_MEMO_DOMAIN, SEAL_HASH_HEX_LEN } from "@majikah/majik-signature";
+import { describe, expect, it } from "vitest";
+import {
+  HASH_ALGORITHM_ID,
+  MAJIK_NOTARY_MEMO_DOMAIN,
+} from "@majikah/majik-signature";
+import { buildMemo, extractSealHash } from "../src/core/memo.js";
 
-describe("memo", () => {
-  const sealHash = "A".repeat(SEAL_HASH_HEX_LEN); 
+describe("Notary memo compatibility", () => {
+  const sealHash = "A".repeat(128);
+  const canonicalSealHash = sealHash.toLowerCase();
 
-  it("builds the expected memo format", () => {
-    expect(buildMemo(sealHash)).toBe(`${MAJIK_NOTARY_MEMO_DOMAIN}${sealHash}`);
+  it("builds the existing V1 on-chain memo using canonical lowercase hex", () => {
+    expect(buildMemo(sealHash)).toBe(
+      `${MAJIK_NOTARY_MEMO_DOMAIN}${sealHash.toLowerCase()}`,
+    );
   });
 
-  it("round-trips through extractSealHash", () => {
+  it("accepts the algorithm-tagged SHA3-512 V2 seal digest", () => {
+    expect(
+      buildMemo({ alg: HASH_ALGORITHM_ID.SHA3_512, hash: canonicalSealHash }),
+    ).toBe(`${MAJIK_NOTARY_MEMO_DOMAIN}${sealHash.toLowerCase()}`);
+  });
+
+  it("rejects a V2 seal digest that does not use SHA3-512", () => {
+    expect(() =>
+      buildMemo({
+        alg: HASH_ALGORITHM_ID.SHA_256,
+        hash: "ab".repeat(32),
+      }),
+    ).toThrow(/SHA3-512/);
+  });
+
+  it("round-trips a memo to its normalized digest", () => {
     const memo = buildMemo(sealHash);
-    expect(extractSealHash(memo)).toBe(sealHash);
+    expect(extractSealHash(memo)).toBe(sealHash.toLowerCase());
   });
 
-  it("returns null for a memo with the wrong prefix", () => {
-    expect(extractSealHash("some-other-memo:abc123")).toBeNull();
+  it("returns an empty digest when the valid domain prefix has no digest", () => {
+    expect(extractSealHash(MAJIK_NOTARY_MEMO_DOMAIN)).toBe("");
   });
 
-  it("returns null for an unrelated string", () => {
+  it("rejects a memo with the wrong domain prefix", () => {
+    expect(extractSealHash("some-other-memo:" + sealHash)).toBeNull();
+  });
+
+  it("rejects malformed or wrong-length digest values", () => {
+    expect(extractSealHash(`${MAJIK_NOTARY_MEMO_DOMAIN}abcd`)).toBeNull();
+    expect(extractSealHash(`${MAJIK_NOTARY_MEMO_DOMAIN}${"z".repeat(128)}`)).toBeNull();
     expect(extractSealHash(sealHash)).toBeNull();
   });
 });

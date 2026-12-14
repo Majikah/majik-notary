@@ -18,16 +18,16 @@ import { buildMemo, extractSealHash } from "../src/core/memo";
 
 import { MEMO_PROGRAM_ADDRESS, NOTARY_CHAIN } from "../src/core/constants";
 
-import {
-  MajikChainAnchor,
-  MajikSignature,
-  SEAL_HASH_HEX_LEN,
-} from "@majikah/majik-signature";
+import { MajikSignature, SEAL_HASH_HEX_LEN } from "@majikah/majik-signature";
+import type { ChainAnchorV2, HashEntry, MajikChainAnchor } from "@majikah/majik-signature";
 import { loadFixtureKey } from "./helpers/crypto";
 import { KeyPairSigner, Rpc, SolanaRpcApi, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
 import { MajikKey } from "@majikah/majik-key";
 
-describe("MajikNotary", () => {
+const TEST_RPC_API_KEY = process.env.VITE_HELIUS_API_KEY;
+const describeWithDevnet = TEST_RPC_API_KEY ? describe : describe.skip;
+
+describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
   let rpc: Rpc<SolanaRpcApi>;
 
   let keyA: MajikKey;
@@ -44,19 +44,14 @@ describe("MajikNotary", () => {
 
   const TEST_MEMO = buildMemo(TEST_SEAL_HASH);
 
-  const TEST_RPC_API_KEY = process.env.VITE_HELIUS_API_KEY;
-  const TEST_RPC_URL = `https://devnet.helius-rpc.com/?api-key=${TEST_RPC_API_KEY}`;
+  const TEST_RPC_URL = TEST_RPC_API_KEY
+    ? `https://devnet.helius-rpc.com/?api-key=${TEST_RPC_API_KEY}`
+    : "https://api.devnet.solana.com";
 
   let submittedTransaction: BuiltTransaction;
   let submittedSignature: string;
 
   beforeAll(async () => {
-    if (!TEST_RPC_API_KEY) {
-      throw new Error(
-        "VITE_HELIUS_API_KEY is required. Set it locally or configure it as a GitHub Actions repository secret.",
-      );
-    }
-
     rpc = createRpcClient(TEST_RPC_URL);
 
     [keyA, keyB, keyC, keyD] = await Promise.all([
@@ -99,7 +94,7 @@ describe("MajikNotary", () => {
     it("should extract the original seal hash", () => {
       const memo = buildMemo(TEST_SEAL_HASH);
 
-      expect(extractSealHash(memo)).toBe(TEST_SEAL_HASH);
+      expect(extractSealHash(memo)).toBe(TEST_SEAL_HASH.toLowerCase());
     });
 
     it("should return null for an invalid memo prefix", () => {
@@ -117,7 +112,7 @@ describe("MajikNotary", () => {
     it("should return an empty seal hash when only the domain prefix exists", () => {
       // Generate a valid memo to safely get the prefix
       const validMemo = buildMemo(TEST_SEAL_HASH);
-      const prefixOnlyMemo = validMemo.replace(TEST_SEAL_HASH, "");
+      const prefixOnlyMemo = validMemo.replace(TEST_SEAL_HASH.toLowerCase(), "");
 
       expect(extractSealHash(prefixOnlyMemo)).toBe("");
     });
@@ -468,7 +463,7 @@ describe("MajikNotary", () => {
       const memo = await fetchOnChainMemo(submittedSignature as any, rpc);
 
       expect(memo).not.toBeNull();
-      expect(extractSealHash(memo!)).toBe(TEST_SEAL_HASH);
+      expect(extractSealHash(memo!)).toBe(TEST_SEAL_HASH.toLowerCase());
     });
 
     it("should return null for a nonexistent transaction", async () => {
@@ -527,7 +522,7 @@ describe("MajikNotary", () => {
       expect(result.reason).toBeUndefined();
     });
 
-    it("should fail when the anchor status is pending", async () => {
+    it("should use live status when the embedded status is pending", async () => {
       const result = await MajikNotary.verifyOnChain(
         {
           ...anchor,
@@ -536,11 +531,11 @@ describe("MajikNotary", () => {
         rpc,
       );
 
-      expect(result.valid).toBe(false);
-      expect(result.reason).toContain("pending");
+      expect(result.valid).toBe(true);
+      expect(result.reason).toBeUndefined();
     });
 
-    it("should fail when the anchor status is failed", async () => {
+    it("should use live status when the embedded status is failed", async () => {
       const result = await MajikNotary.verifyOnChain(
         {
           ...anchor,
@@ -549,8 +544,8 @@ describe("MajikNotary", () => {
         rpc,
       );
 
-      expect(result.valid).toBe(false);
-      expect(result.reason).toContain("failed");
+      expect(result.valid).toBe(true);
+      expect(result.reason).toBeUndefined();
     });
 
     it("should fail when the stored seal hash is incorrect", async () => {
@@ -612,7 +607,7 @@ describe("MajikNotary", () => {
       expect(first).toEqual(second);
     });
 
-    it("should ignore a tampered stored memo and verify using the digest", async () => {
+    it("should reject a tampered stored memo", async () => {
       const result = await MajikNotary.verifyOnChain(
         {
           ...anchor,
@@ -621,7 +616,8 @@ describe("MajikNotary", () => {
         rpc,
       );
 
-      expect(result.valid).toBe(true);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toContain("memo");
     });
   });
 
@@ -629,10 +625,10 @@ describe("MajikNotary", () => {
     let originalBlob: Blob;
     let sealedBlob: Blob;
     let notarizedBlob: Blob;
-    let anchor: MajikChainAnchor;
+    let anchor: ChainAnchorV2;
 
     // 1. Declare dynamic expectation variables
-    let expectedSealHash: string;
+    let expectedSealHash: HashEntry;
     let expectedMemo: string;
 
     beforeAll(async () => {
@@ -657,7 +653,7 @@ describe("MajikNotary", () => {
         throw new Error("Failed to extract seal info from sealedBlob");
       }
 
-      expectedSealHash = sealInfo.sealHash;
+      expectedSealHash = sealInfo.hash;
       expectedMemo = buildMemo(expectedSealHash);
 
       // Register a real chain anchor on Solana Devnet
@@ -679,8 +675,8 @@ describe("MajikNotary", () => {
 
       expect(["confirmed", "finalized"]).toContain(anchor.status);
 
-      expect(anchor.payload.chain).toBe(NOTARY_CHAIN);
-      expect(anchor.payload.network).toBe("devnet");
+      expect(anchor.chain).toBe(NOTARY_CHAIN);
+      expect(anchor.network).toBe("devnet");
     });
 
     it("should return a new blob instance", () => {
@@ -692,7 +688,7 @@ describe("MajikNotary", () => {
       const sealInfo = await MajikSignature.getSealInfo(notarizedBlob);
 
       expect(sealInfo).not.toBeNull();
-      expect(sealInfo!.sealHash).toBe(expectedSealHash);
+      expect(sealInfo!.hash).toEqual(expectedSealHash);
     });
 
     it("should register the chain anchor inside the envelope", async () => {
@@ -704,7 +700,7 @@ describe("MajikNotary", () => {
 
       expect(chainAnchors[0].txSignature).toBe(anchor.txSignature);
 
-      expect(chainAnchors[0].payload.chain).toBe("solana");
+      expect(chainAnchors[0].chain).toBe("solana");
     });
 
     // 4. Update assertion to use the dynamic memo
@@ -717,17 +713,17 @@ describe("MajikNotary", () => {
     });
 
     it("should preserve the network", () => {
-      expect(anchor.payload.network).toBe("devnet");
+      expect(anchor.network).toBe("devnet");
     });
 
     it("should preserve the chain", () => {
-      expect(anchor.payload.chain).toBe(NOTARY_CHAIN);
+      expect(anchor.chain).toBe(NOTARY_CHAIN);
     });
 
     // 5. Update assertion to use the dynamic seal hash
     it("should preserve the digest", () => {
-      expect(anchor.payload.digest.algorithm).toBe("SHA3-512");
-      expect(anchor.payload.digest.value).toBe(expectedSealHash);
+      expect(anchor.digest.alg).toBe(expectedSealHash.alg);
+      expect(anchor.digest.hash).toBe(expectedSealHash.hash);
     });
 
     it("should remain eligible for additional chain anchors", async () => {
@@ -748,18 +744,18 @@ describe("MajikNotary", () => {
         type: "text/plain",
       });
 
-      await expect(MajikNotary.notarize(blob, signerA, rpc)).rejects.toThrow();
+      await expect(MajikNotary.notarize(blob, signerA, rpc, { network: "devnet" })).rejects.toThrow();
     });
 
     it("should reject an invalid signer", async () => {
       await expect(
-        MajikNotary.notarize(sealedBlob, {} as KeyPairSigner, rpc),
+        MajikNotary.notarize(sealedBlob, {} as KeyPairSigner, rpc, { network: "devnet" }),
       ).rejects.toThrow();
     });
 
     it("should reject an invalid RPC client", async () => {
       await expect(
-        MajikNotary.notarize(sealedBlob, signerA, {} as Rpc<SolanaRpcApi>),
+        MajikNotary.notarize(sealedBlob, signerA, {} as Rpc<SolanaRpcApi>, { network: "devnet" }),
       ).rejects.toThrow();
     });
 

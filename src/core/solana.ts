@@ -52,7 +52,7 @@ import {
 } from "@solana/kit";
 
 import { MEMO_PROGRAM_ADDRESS, type NotaryNetwork } from "./constants.js";
-import { MajikChainAnchorTxSignature } from "@majikah/majik-signature";
+import type { MajikChainAnchorTxSignature } from "@majikah/majik-signature";
 
 export const DEFAULT_DEVNET_RPC_URL = "https://api.devnet.solana.com" as const;
 
@@ -505,7 +505,7 @@ export async function pollConfirmation(
   txSignature: Signature,
   rpc: Rpc<SolanaRpcApi>,
 ): Promise<ConfirmationStatus> {
-  const { value } = await rpc.getSignatureStatuses([txSignature]).send();
+  const { value } = await rpc.getSignatureStatuses([txSignature], { searchTransactionHistory: true }).send();
   const info = value[0];
 
   if (!info) return { status: "pending" };
@@ -544,16 +544,43 @@ export async function fetchOnChainMemo(
 
   if (!tx) return null;
 
-  const instructions = tx.transaction.message.instructions as ReadonlyArray<{
-    data: string; // base58-encoded, json encoding
-  }>;
+  const message = tx.transaction.message as unknown as {
+    accountKeys: readonly (string | { pubkey: string })[];
+    instructions: ReadonlyArray<{
+      programId?: string;
+      programIdIndex?: number;
+      data?: string;
+    }>;
+  };
 
-  const firstInstruction = instructions[0];
-  if (!firstInstruction?.data) return null;
+  // Raw JSON transactions may provide programIdIndex instead of programId.
+  // Resolve that index against message.accountKeys before trusting the data.
+  const instructions = message.instructions;
+  const memoInstructions = instructions.filter((instruction) => {
+    const indexedKey =
+      Number.isInteger(instruction.programIdIndex)
+        ? message.accountKeys[instruction.programIdIndex!]
+        : undefined;
+    const indexedProgramId =
+      typeof indexedKey === "string" ? indexedKey : indexedKey?.pubkey;
+    const programId = instruction.programId ?? indexedProgramId;
 
-  // data is a base58 STRING; encode converts it into the original bytes.
+    return (
+      programId === MEMO_PROGRAM_ADDRESS &&
+      typeof instruction.data === "string"
+    );
+  });
+  if (memoInstructions.length !== 1) return null;
+
+  const memoData = memoInstructions[0].data;
+  if (typeof memoData !== "string") return null;
+
   const base58Encoder = getBase58Encoder();
-  const dataBytes = base58Encoder.encode(firstInstruction.data);
+  const dataBytes = base58Encoder.encode(memoData);
 
-  return new TextDecoder().decode(dataBytes.slice());
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(dataBytes);
+  } catch {
+    return null;
+  }
 }
