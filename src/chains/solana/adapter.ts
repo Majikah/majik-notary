@@ -1,4 +1,9 @@
-import type { ChainAnchorSubmission, ChainAdapter } from "../types.js";
+import type {
+  ChainAnchorRequest,
+  ChainAnchorSubmission,
+  ChainAdapter,
+  ChainVerificationRequest,
+} from "../types.js";
 import type { KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
 
 import { NOTARY_CHAIN, type NotaryNetwork } from "./constants.js";
@@ -47,7 +52,9 @@ export const solanaChainAdapter: ChainAdapter<SolanaChainContextInput> =
     chain: NOTARY_CHAIN,
     networks: Object.freeze(["devnet", "mainnet-beta"] as const),
 
-    async submitAnchor(request): Promise<ChainAnchorSubmission> {
+    async submitAnchor(
+      request: ChainAnchorRequest<SolanaChainContextInput>,
+    ): Promise<ChainAnchorSubmission> {
       const context = resolveContext(request.context);
       if (!context.feePayerSigner) {
         throw new TypeError(
@@ -94,7 +101,11 @@ export const solanaChainAdapter: ChainAdapter<SolanaChainContextInput> =
       };
     },
 
-    async verifyAnchor({ anchor, expectedMemo, context }) {
+    async verifyAnchor({
+      anchor,
+      expectedMemo,
+      context,
+    }: ChainVerificationRequest<SolanaChainContextInput>) {
       const { rpc } = resolveContext(context);
       const txSignature = toKitSignature(anchor.txSignature);
       const onChainMemo = await fetchOnChainMemo(txSignature, rpc);

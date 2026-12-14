@@ -205,7 +205,8 @@ A custom adapter implements the exported ChainAdapter contract:
       async verifyAnchor({ anchor, expectedMemo, context }) {
         // Retrieve the transaction from the selected network.
         // Verify its chain-native memo/data field equals expectedMemo exactly.
-        return { valid: true };
+        // Reject failed execution, malformed receipts, and non-final transactions.
+        throw new Error("Implement chain-specific transaction verification");
       },
     };
 
