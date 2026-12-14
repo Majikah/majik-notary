@@ -112,7 +112,7 @@ describeWithDevnet("MajikNotary (Solana Devnet integration)", () => {
     it("should return an empty seal hash when only the domain prefix exists", () => {
       // Generate a valid memo to safely get the prefix
       const validMemo = buildMemo(TEST_SEAL_HASH);
-      const prefixOnlyMemo = validMemo.replace(TEST_SEAL_HASH, "");
+      const prefixOnlyMemo = validMemo.replace(TEST_SEAL_HASH.toLowerCase(), "");
 
       expect(extractSealHash(prefixOnlyMemo)).toBe("");
     });

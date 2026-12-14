@@ -7,6 +7,7 @@ import { buildMemo, extractSealHash } from "../src/core/memo.js";
 
 describe("Notary memo compatibility", () => {
   const sealHash = "A".repeat(128);
+  const canonicalSealHash = sealHash.toLowerCase();
 
   it("builds the existing V1 on-chain memo using canonical lowercase hex", () => {
     expect(buildMemo(sealHash)).toBe(
@@ -16,7 +17,7 @@ describe("Notary memo compatibility", () => {
 
   it("accepts the algorithm-tagged SHA3-512 V2 seal digest", () => {
     expect(
-      buildMemo({ alg: HASH_ALGORITHM_ID.SHA3_512, hash: sealHash }),
+      buildMemo({ alg: HASH_ALGORITHM_ID.SHA3_512, hash: canonicalSealHash }),
     ).toBe(`${MAJIK_NOTARY_MEMO_DOMAIN}${sealHash.toLowerCase()}`);
   });
 
@@ -32,6 +33,10 @@ describe("Notary memo compatibility", () => {
   it("round-trips a memo to its normalized digest", () => {
     const memo = buildMemo(sealHash);
     expect(extractSealHash(memo)).toBe(sealHash.toLowerCase());
+  });
+
+  it("returns an empty digest when the valid domain prefix has no digest", () => {
+    expect(extractSealHash(MAJIK_NOTARY_MEMO_DOMAIN)).toBe("");
   });
 
   it("rejects a memo with the wrong domain prefix", () => {

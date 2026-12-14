@@ -38,6 +38,11 @@ export function extractSealHash(memo: string): string | null {
   }
 
   const digest = memo.slice(MAJIK_NOTARY_MEMO_DOMAIN.length);
+
+  // Preserve the established distinction between an unrelated/invalid memo
+  // (null) and a valid domain prefix with no digest ("").
+  if (digest.length === 0) return "";
   if (!/^[0-9a-f]{128}$/i.test(digest)) return null;
+
   return digest.toLowerCase();
 }
