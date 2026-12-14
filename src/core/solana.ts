@@ -544,20 +544,39 @@ export async function fetchOnChainMemo(
 
   if (!tx) return null;
 
-  const instructions = tx.transaction.message.instructions as ReadonlyArray<{
-    programId?: string;
-    data?: string; // base58-encoded by the JSON transaction representation
-  }>;
+  const message = tx.transaction.message as unknown as {
+    accountKeys: readonly (string | { pubkey: string })[];
+    instructions: ReadonlyArray<{
+      programId?: string;
+      programIdIndex?: number;
+      data?: string;
+    }>;
+  };
 
-  // Never accept arbitrary instruction data as a memo. Require exactly one
-  // instruction owned by the canonical SPL Memo Program.
-  const memoInstructions = instructions.filter(
-    (instruction) => instruction.programId === MEMO_PROGRAM_ADDRESS && typeof instruction.data === "string",
-  );
+  // Raw JSON transactions may provide programIdIndex instead of programId.
+  // Resolve that index against message.accountKeys before trusting the data.
+  const instructions = message.instructions;
+  const memoInstructions = instructions.filter((instruction) => {
+    const indexedKey =
+      Number.isInteger(instruction.programIdIndex)
+        ? message.accountKeys[instruction.programIdIndex!]
+        : undefined;
+    const indexedProgramId =
+      typeof indexedKey === "string" ? indexedKey : indexedKey?.pubkey;
+    const programId = instruction.programId ?? indexedProgramId;
+
+    return (
+      programId === MEMO_PROGRAM_ADDRESS &&
+      typeof instruction.data === "string"
+    );
+  });
   if (memoInstructions.length !== 1) return null;
 
+  const memoData = memoInstructions[0].data;
+  if (typeof memoData !== "string") return null;
+
   const base58Encoder = getBase58Encoder();
-  const dataBytes = base58Encoder.encode(memoInstructions[0].data!);
+  const dataBytes = base58Encoder.encode(memoData);
 
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(dataBytes);
