@@ -38,6 +38,8 @@ export interface ParsedNotaryMemoV1 {
   readonly version: 1;
   /** SHA3-512 digest normalized to lowercase hexadecimal. */
   readonly digest: string;
+}
+
 /**
  * Build the historical V1 on-chain memo through Majik Signature's canonical
  * implementation. V1 is intentionally limited to SHA3-512.

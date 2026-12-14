@@ -199,10 +199,10 @@ The adapter must declare at least one unique, non-empty network identifier. The 
 | Property | Type | Description |
 | --- | --- | --- |
 | `txSignature` | `string` | Chain-native transaction identifier; stored in receipt `txSignature` |
-| `inclusionHeight` | `number | null` | Block, slot, or equivalent ledger inclusion height |
+| `inclusionHeight` | `number \| null` | Block, slot, or equivalent ledger inclusion height |
 | `blockTime` | `number | null` | Unix timestamp in seconds, when available |
 | `status` | `ChainConfirmationStatus` | `pending`, `confirmed`, `finalized`, or `failed` |
-| `confirmedAt` | `string | null` (optional) | ISO 8601 timestamp at which confirmation was observed |
+| `confirmedAt` | `string \| null` (optional) | ISO 8601 timestamp at which confirmation was observed |
 
 The core embeds a receipt only when `status` is `confirmed` or `finalized`. A custom adapter should wait for its required confirmation policy before resolving `submitAnchor()`.
 
