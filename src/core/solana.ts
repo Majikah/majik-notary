@@ -52,7 +52,7 @@ import {
 } from "@solana/kit";
 
 import { MEMO_PROGRAM_ADDRESS, type NotaryNetwork } from "./constants.js";
-import { MajikChainAnchorTxSignature } from "@majikah/majik-signature";
+import type { MajikChainAnchorTxSignature } from "@majikah/majik-signature";
 
 export const DEFAULT_DEVNET_RPC_URL = "https://api.devnet.solana.com" as const;
 
@@ -505,7 +505,7 @@ export async function pollConfirmation(
   txSignature: Signature,
   rpc: Rpc<SolanaRpcApi>,
 ): Promise<ConfirmationStatus> {
-  const { value } = await rpc.getSignatureStatuses([txSignature]).send();
+  const { value } = await rpc.getSignatureStatuses([txSignature], { searchTransactionHistory: true }).send();
   const info = value[0];
 
   if (!info) return { status: "pending" };
@@ -545,15 +545,23 @@ export async function fetchOnChainMemo(
   if (!tx) return null;
 
   const instructions = tx.transaction.message.instructions as ReadonlyArray<{
-    data: string; // base58-encoded, json encoding
+    programId?: string;
+    data?: string; // base58-encoded by the JSON transaction representation
   }>;
 
-  const firstInstruction = instructions[0];
-  if (!firstInstruction?.data) return null;
+  // Never accept arbitrary instruction data as a memo. Require exactly one
+  // instruction owned by the canonical SPL Memo Program.
+  const memoInstructions = instructions.filter(
+    (instruction) => instruction.programId === MEMO_PROGRAM_ADDRESS && typeof instruction.data === "string",
+  );
+  if (memoInstructions.length !== 1) return null;
 
-  // data is a base58 STRING; encode converts it into the original bytes.
   const base58Encoder = getBase58Encoder();
-  const dataBytes = base58Encoder.encode(firstInstruction.data);
+  const dataBytes = base58Encoder.encode(memoInstructions[0].data!);
 
-  return new TextDecoder().decode(dataBytes.slice());
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(dataBytes);
+  } catch {
+    return null;
+  }
 }

@@ -1,34 +1,21 @@
 /**
- * majik-notary.ts
+ * MajikNotary — Solana chain anchoring for sealed Majik Signature V2 files.
  *
- * MajikNotary — Solana chain-anchoring for sealed Majikah documents.
- *
- * Composes @majikah/majik-signature's public API only — never reaches into
- * MultiSigEnvelope internals directly. This package owns everything that
- * knows Solana exists; @majikah/majik-signature stays chain-agnostic.
- *
- * IMPORTANT — two ways this gets used, matching the master plan's split:
- *
- *   1. Cloudflare Worker (production): the two-endpoint async flow.
- *      POST /notary/register calls buildRegisterTransaction() + submitTransaction()
- *      directly and returns a "pending" record immediately — it does NOT call
- *      notarize() below. GET /notary/status/:id calls pollConfirmation()
- *      separately, then MajikSignature.registerChainAnchor() once confirmed.
- *      Import the granular functions from "./solana" for that route layer.
- *
- *   2. MajikNotary.notarize() (this file): a synchronous convenience wrapper
- *      that blocks until confirmed via an internal polling loop, for devnet
- *      testing, CLI tooling, or scripts — NOT what the Worker route uses.
+ * Majik Signature owns the seal and the canonical memo contract. Majik Notary
+ * submits that memo to Solana and embeds the confirmed V2 anchor receipt.
  */
 
 import { MajikSignature } from "@majikah/majik-signature";
 import type {
+  ChainAnchorV2,
+  HashEntry,
   MajikChainAnchor,
   MajikChainAnchorMemo,
+  MajikHash,
 } from "@majikah/majik-signature";
 import type { KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
 
-import { buildMemo } from "./core/memo.js";
+import { buildMemo, extractSealHash } from "./core/memo.js";
 import { NOTARY_CHAIN, type NotaryNetwork } from "./core/constants.js";
 import {
   buildRegisterTransaction,
@@ -38,67 +25,97 @@ import {
   toKitSignature,
 } from "./core/solana.js";
 
+/** V2-native anchor or a historical V1 anchor that remains verifiable. */
+export type NotaryAnchor = ChainAnchorV2 | MajikChainAnchor;
+
 /**
- * Public API for Majik Notary.
+ * Resolve the memo that must exist on-chain.
  *
- * Majik Notary extends @majikah/majik-signature with Solana-based chain
- * anchoring while keeping blockchain concerns isolated from the core signing
- * library.
- *
- * This module provides:
- * - Memo generation for chain anchors.
- * - End-to-end notarization.
- * - Independent on-chain verification.
- *
- * Lower-level transaction utilities are exposed from "./core/solana" for
- * applications that need custom submission or confirmation workflows.
+ * New V2 anchors must contain the canonical Signature-owned memo. Historical
+ * V1 anchors retain their exact memo bytes, including hex casing, after their
+ * digest is independently checked against the memo payload.
  */
+function expectedMemoForAnchor(
+  anchor: NotaryAnchor,
+): { memo: string } | { reason: string } {
+  if ("payload" in anchor) {
+    if (anchor.payload.digest.algorithm !== "SHA3-512") {
+      return { reason: "Legacy Notary anchors must reference SHA3-512 digests" };
+    }
+
+    const memoDigest = extractSealHash(anchor.memo);
+    if (
+      memoDigest === null ||
+      memoDigest !== anchor.payload.digest.value.toLowerCase()
+    ) {
+      return { reason: "Embedded V1 memo does not match its recorded seal digest" };
+    }
+
+    return { memo: anchor.memo };
+  }
+
+  try {
+    const memo = buildMemo(anchor.digest);
+    if (anchor.memo !== memo) {
+      return { reason: "Embedded V2 memo does not match its algorithm-tagged seal digest" };
+    }
+    return { memo };
+  } catch (error) {
+    return {
+      reason: error instanceof Error
+        ? error.message
+        : "Unsupported seal digest for the current Notary memo protocol",
+    };
+  }
+}
+
+/** Public API for Solana-based chain anchoring of Majik Signature V2 files. */
 export class MajikNotary {
   /**
-   * Builds the canonical memo payload for a seal hash.
+   * Build the canonical legacy-compatible Notary memo.
    *
-   * This is re-exported for convenience so applications only need to depend on
-   * majik-notary when working with chain anchors.
+   * The current on-chain memo protocol is V1 and therefore accepts only
+   * SHA3-512 digests. Pass the algorithm-tagged V2 seal digest when possible.
    */
-  static buildMemo(sealHashHex: string): MajikChainAnchorMemo {
-    return buildMemo(sealHashHex);
+  static buildMemo(sealHash: string | HashEntry | MajikHash): MajikChainAnchorMemo {
+    return buildMemo(sealHash);
   }
 
   /**
-   * Verifies that a chain anchor matches its corresponding on-chain transaction.
+   * Verify a V2 anchor or a historical V1 anchor against Solana.
    *
-   * Verification succeeds only if:
-   * - the anchor has reached a confirmed or finalized state,
-   * - the referenced transaction exists,
-   * - the on-chain memo matches the expected seal hash, and
-   * - the transaction remains confirmed on the network.
-   *
-   * This performs live RPC requests and therefore requires network access.
+   * The embedded status is descriptive and is not trusted. The transaction,
+   * Memo Program instruction, memo bytes, and current chain status are fetched
+   * from the supplied RPC endpoint.
    */
   static async verifyOnChain(
-    anchor: MajikChainAnchor,
+    anchor: NotaryAnchor,
     rpc: Rpc<SolanaRpcApi>,
   ): Promise<{ valid: boolean; reason?: string }> {
-    if (anchor.status !== "confirmed" && anchor.status !== "finalized") {
-      return {
-        valid: false,
-        reason: `Anchor status is '${anchor.status}', not confirmed`,
-      };
+    const chain = "payload" in anchor ? anchor.payload.chain : anchor.chain;
+    if (chain !== NOTARY_CHAIN) {
+      return { valid: false, reason: `Unsupported anchor chain '${chain}'` };
     }
 
-    const expectedMemo = buildMemo(anchor.payload.digest.value);
+    const expected = expectedMemoForAnchor(anchor);
+    if ("reason" in expected) {
+      return { valid: false, reason: expected.reason };
+    }
 
     const onChainMemo = await fetchOnChainMemo(
       toKitSignature(anchor.txSignature),
       rpc,
     );
     if (onChainMemo === null) {
-      return { valid: false, reason: "Transaction not found on-chain" };
-    }
-    if (onChainMemo !== expectedMemo) {
       return {
         valid: false,
-        reason: "On-chain memo does not match the claimed seal hash",
+        reason: "Transaction not found or no valid SPL Memo instruction exists on-chain",
+      };
+    }
+    if (onChainMemo !== expected.memo) {
+      return {
+        valid: false,
+        reason: "On-chain memo does not match the claimed seal digest",
       };
     }
 
@@ -117,49 +134,55 @@ export class MajikNotary {
   }
 
   /**
-   * Performs the complete notarization workflow.
+   * Notarize an already-signed and sealed V2 file.
    *
-   * The file must already contain a valid Majik Signature seal. A memo
-   * transaction is created, submitted to Solana, and polled until it reaches a
-   * confirmed or finalized state. The resulting chain anchor is then embedded
-   * back into the sealed document.
+   * The network is explicit so the caller cannot accidentally label a
+   * Mainnet transaction as Devnet (or vice versa). The caller must ensure that
+   * the supplied RPC endpoint belongs to the selected network.
    *
-   * This is a synchronous convenience API intended for scripts, CLI tools, and
-   * development workflows. Applications that require asynchronous processing
-   * should use the lower-level transaction helpers from "./core/solana".
+   * Only the canonical SHA3-512 seal digest is placed on-chain; file bytes are
+   * never uploaded by this library.
    */
   static async notarize(
     file: Blob,
     feePayerSigner: KeyPairSigner,
     rpc: Rpc<SolanaRpcApi>,
-    options?: {
-      network?: NotaryNetwork;
+    options: {
+      network: NotaryNetwork;
       pollIntervalMs?: number;
       timeoutMs?: number;
     },
-  ): Promise<{ blob: Blob; anchor: MajikChainAnchor }> {
-    const network = options?.network ?? "devnet";
-    const pollIntervalMs = options?.pollIntervalMs ?? 1000;
-    const timeoutMs = options?.timeoutMs ?? 30_000;
+  ): Promise<{ blob: Blob; anchor: ChainAnchorV2 }> {
+    if (!options || (options.network !== "devnet" && options.network !== "mainnet-beta")) {
+      throw new TypeError("A supported Solana network must be supplied explicitly");
+    }
+
+    const sealVerification = await MajikSignature.verifySeal(file);
+    if (!sealVerification.valid) {
+      throw new Error(
+        sealVerification.reason ?? "Cannot notarize a file with an invalid or missing seal",
+      );
+    }
 
     const { permitted, reason } = await MajikSignature.canAnchor(file);
-    if (!permitted)
-      throw new Error(
-        reason ?? "File is not eligible for anchoring — must be sealed first",
-      );
+    if (!permitted) {
+      throw new Error(reason ?? "File is not eligible for chain anchoring");
+    }
 
     const sealInfo = await MajikSignature.getSealInfo(file);
-    if (!sealInfo)
-      throw new Error(
-        "Invariant violated: canAnchor() returned true but no seal information was found.",
-      );
+    if (!sealInfo) {
+      throw new Error("Invariant violated: verified seal metadata could not be read");
+    }
 
-    /** The memo deterministically represents the seal hash that will be anchored. */
-    const memo = buildMemo(sealInfo.sealHash);
+    // Signature validates the algorithm and creates the unchanged memo format.
+    const memo = buildMemo(sealInfo.hash);
     const built = await buildRegisterTransaction(memo, feePayerSigner, rpc);
     const txSignature = await submitTransaction(built, rpc);
 
+    const pollIntervalMs = options.pollIntervalMs ?? 1000;
+    const timeoutMs = options.timeoutMs ?? 30_000;
     const startedAt = Date.now();
+
     let confirmation = await pollConfirmation(txSignature, rpc);
     while (confirmation.status === "pending") {
       if (Date.now() - startedAt > timeoutMs) {
@@ -167,7 +190,7 @@ export class MajikNotary {
           `Anchor transaction ${txSignature} did not confirm within ${timeoutMs}ms`,
         );
       }
-      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
       confirmation = await pollConfirmation(txSignature, rpc);
     }
 
@@ -175,25 +198,22 @@ export class MajikNotary {
       throw new Error(`Anchor transaction ${txSignature} failed`);
     }
 
-    // Construct the immutable chain anchor that will be embedded into the file.
-    const anchor: MajikChainAnchor = {
-      version: 1,
+    const anchor: ChainAnchorV2 = {
+      version: 2,
       id: crypto.randomUUID(),
-      payload: {
-        chain: NOTARY_CHAIN,
-        network,
-        digest: { algorithm: "SHA3-512", value: sealInfo.sealHash },
-      },
+      chain: NOTARY_CHAIN,
+      network: options.network,
+      digest: sealInfo.hash,
       memo,
       txSignature,
       slot: confirmation.slot ?? null,
-      blockTime: null,
+      blockTime: confirmation.blockTime ?? null,
       confirmedAt: new Date().toISOString(),
       status: confirmation.status,
     };
 
-    const blob = await MajikSignature.registerChainAnchor(file, anchor);
-    return { blob, anchor };
+    const registered = await MajikSignature.registerChainAnchor(file, anchor);
+    return { blob: registered.blob, anchor };
   }
 }
 

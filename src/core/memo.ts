@@ -1,35 +1,43 @@
 /**
- * memo.ts
  * Memo utilities for Solana chain anchors.
  *
- * The memo format is defined by @majikah/majik-signature. This module simply
- * re-exports the functionality needed by majik-notary so both packages share
- * a single canonical memo format.
+ * The canonical prefix and digest validation are owned by Majik Signature so
+ * the on-chain representation stays consistent across SDKs and applications.
  */
 
 import {
   MAJIK_NOTARY_MEMO_DOMAIN,
   MajikSignature,
 } from "@majikah/majik-signature";
-import type { MajikChainAnchorMemo } from "@majikah/majik-signature";
+import type {
+  HashEntry,
+  MajikChainAnchorMemo,
+  MajikHash,
+} from "@majikah/majik-signature";
+
+export type SealDigestInput = string | HashEntry | MajikHash;
 
 /**
- * Builds the canonical memo payload for a sealed document's hash.
+ * Build the canonical V1 on-chain memo.
  *
- * The resulting string is intended to be written to the Solana Memo Program
- * and uniquely represents the sealed document being anchored.
+ * The existing on-chain format is deliberately retained for compatibility
+ * with historical Solana transactions. It currently supports SHA3-512 only.
  */
-export function buildMemo(sealHashHex: string): MajikChainAnchorMemo {
-  return MajikSignature.buildChainAnchorMemo(sealHashHex);
+export function buildMemo(sealHash: SealDigestInput): MajikChainAnchorMemo {
+  return MajikSignature.buildChainAnchorMemo(sealHash);
 }
 
 /**
- * Extracts the seal hash from a chain-anchor memo.
+ * Extract and normalize a SHA3-512 digest from a canonical Notary memo.
  *
- * Returns the embedded seal hash if the memo uses the expected Majik Notary
- * domain prefix; otherwise returns null.
+ * Invalid prefixes, malformed hex, and incorrect digest lengths return null.
  */
 export function extractSealHash(memo: string): string | null {
-  if (!memo.startsWith(MAJIK_NOTARY_MEMO_DOMAIN)) return null;
-  return memo.slice(MAJIK_NOTARY_MEMO_DOMAIN.length);
+  if (typeof memo !== "string" || !memo.startsWith(MAJIK_NOTARY_MEMO_DOMAIN)) {
+    return null;
+  }
+
+  const digest = memo.slice(MAJIK_NOTARY_MEMO_DOMAIN.length);
+  if (!/^[0-9a-f]{128}$/i.test(digest)) return null;
+  return digest.toLowerCase();
 }
