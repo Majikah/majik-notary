@@ -54,15 +54,14 @@ import {
 import { MEMO_PROGRAM_ADDRESS, type NotaryNetwork } from "./constants.js";
 import type { MajikChainAnchorTxSignature } from "@majikah/majik-signature";
 
+/** Public Devnet RPC endpoint used when no custom URL is provided. */
 export const DEFAULT_DEVNET_RPC_URL = "https://api.devnet.solana.com" as const;
 
 /**
- * Converts a Majik Signature transaction signature into @solana/kit's branded
- * Signature type.
+ * Convert a Majik Signature transaction ID to the branded Solana SDK type.
  *
- * This centralizes the conversion between the public library types and the
- * underlying Solana SDK, avoiding direct dependency on kit's branding helpers
- * throughout the codebase.
+ * @param txSignature - Base58-encoded transaction signature from a receipt.
+ * @returns The equivalent `@solana/kit` branded signature.
  */
 export function toKitSignature(
   txSignature: MajikChainAnchorTxSignature,
@@ -71,7 +70,7 @@ export function toKitSignature(
 }
 
 /**
- * Immutable mapping between supported notary networks and their RPC endpoints.
+ * Immutable mapping from supported Solana clusters to RPC endpoint URLs.
  */
 export type RpcUrlMap = Readonly<Record<NotaryNetwork, string>>;
 
@@ -86,10 +85,12 @@ export const DEFAULT_RPC_URLS: RpcUrlMap = Object.freeze({
   "mainnet-beta": "",
 });
 
+/** Encode binary transaction data as a base64 string for transport. */
 function encodeBase64Bytes(bytes: Uint8Array): string {
   return getBase64Decoder().decode(bytes);
 }
 
+/** Decode a base64 transaction payload into a fresh byte array. */
 function decodeBase64Bytes(value: string): Uint8Array {
   return getBase64Encoder().encode(value).slice();
 }
@@ -97,6 +98,9 @@ function decodeBase64Bytes(value: string): Uint8Array {
 /**
  * Builds an immutable RPC URL configuration by merging custom endpoints with
  * the library defaults.
+ *
+ * @param urls - Optional endpoint overrides keyed by supported cluster.
+ * @returns A frozen endpoint map containing both supported clusters.
  */
 export function buildRpcUrlMap(urls: Partial<RpcUrlMap> = {}): RpcUrlMap {
   return Object.freeze({
@@ -109,6 +113,11 @@ export function buildRpcUrlMap(urls: Partial<RpcUrlMap> = {}): RpcUrlMap {
  * Creates a Solana RPC client for the given network.
  *
  * Throws if no endpoint is configured for the requested network.
+ *
+ * @param network - Supported Solana cluster to connect to.
+ * @param rpcUrls - Endpoint map; defaults to the library endpoint map.
+ * @returns A Solana RPC client configured for the selected endpoint.
+ * @throws {Error} If the endpoint for the selected cluster is empty.
  */
 export function createRpcClientByNetwork(
   network: NotaryNetwork,
@@ -127,6 +136,9 @@ export function createRpcClientByNetwork(
  * Creates a Solana RPC client for a specific endpoint.
  *
  * Defaults to the public Solana Devnet RPC.
+ *
+ * @param rpcUrl - Fully qualified Solana JSON-RPC endpoint URL.
+ * @returns A Solana RPC client connected to the supplied endpoint.
  */
 export function createRpcClient(
   rpcUrl: string = DEFAULT_DEVNET_RPC_URL,
@@ -135,11 +147,13 @@ export function createRpcClient(
 }
 
 /**
- * Creates a SPL Memo instruction compatible with @solana/kit.
+ * Construct the SPL Memo instruction with the fee payer and co-signers as
+ * read-only required signers.
  *
- * The fee payer and every additional address are declared as read-only
- * signers. The Memo Program checks the supplied signer accounts, making each
- * one a required signer of the transaction without granting write access.
+ * @param memo - UTF-8 memo text committed by the transaction.
+ * @param feePayerAddress - Required fee-payer account address.
+ * @param additionalRequiredSigners - Additional read-only signer addresses.
+ * @returns A Kit instruction targeting the canonical SPL Memo Program.
  */
 function buildMemoInstruction(
   memo: string,
@@ -162,11 +176,13 @@ function buildMemoInstruction(
   };
 }
 
+/**
+ * Fully signed Solana transaction prepared for network submission.
+ */
 export interface BuiltTransaction {
-  /** Serialized, fully signed transaction ready for sendTransaction(). */
+  /** Serialized, fully signed transaction accepted by `sendTransaction`. */
   wireTransaction: Base64EncodedWireTransaction;
-
-  /** Transaction signature computed during signing. */
+  /** Transaction signature computed from the signed message. */
   signature: Signature;
 }
 
@@ -183,28 +199,32 @@ export interface BuildRegisterTransactionOptions {
 }
 
 /**
- * Unsigned transaction draft prepared for external co-signing.
- *
- * unsignedWireTransaction contains the compiled transaction with empty
- * signature slots. messageBytes is the exact compiled message that external
- * signers must sign, Base64-encoded for transport.
+ * Serialized unsigned transaction and exact message awaiting external signatures.
  */
 export interface RegisterTransactionDraft {
+  /** Draft schema version; currently always `1`. */
   readonly version: 1;
+  /** Base64-encoded compiled transaction with empty signature slots. */
   readonly unsignedWireTransaction: Base64EncodedWireTransaction;
+  /** Base64-encoded exact compiled message bytes external signers must sign. */
   readonly messageBytes: string;
+  /** Fee-payer address fixed in the compiled message. */
   readonly feePayerAddress: Address;
+  /** Complete set of additional required signer addresses. */
   readonly additionalRequiredSigners: readonly Address[];
+  /** Recent blockhash embedded in the compiled message. */
   readonly blockhash: string;
+  /** Last block height at which the embedded blockhash remains valid. */
   readonly lastValidBlockHeight: string;
 }
 
 /**
- * An Ed25519 signature collected from an external transaction signer.
- * The signature must cover the exact messageBytes in the draft.
+ * External Ed25519 signature over a prepared Solana transaction message.
  */
 export interface ExternalTransactionSignature {
+  /** Address of the required signer that produced the signature. */
   readonly address: Address;
+  /** Raw 64-byte Ed25519 signature over the exact draft message bytes. */
   readonly signature: Uint8Array;
 }
 
@@ -213,6 +233,11 @@ export interface ExternalTransactionSignature {
  *
  * This overload preserves the original behavior: the Majikah fee payer is the
  * only required signer and signs immediately.
+ *
+ * @param memo - UTF-8 memo string to commit.
+ * @param feePayerSigner - Signer that pays fees and authorizes the transaction.
+ * @param rpc - RPC client used to obtain a recent blockhash.
+ * @returns A fully signed transaction ready for submission.
  */
 export function buildRegisterTransaction(
   memo: string,
@@ -225,6 +250,12 @@ export function buildRegisterTransaction(
  * additional signers plus the Majikah fee payer.
  *
  * The fee payer signature is deferred until completeRegisterTransaction().
+ *
+ * @param memo - UTF-8 memo string to commit.
+ * @param feePayerSigner - Fee payer whose address is fixed in the draft.
+ * @param rpc - RPC client used to obtain a recent blockhash.
+ * @param options - Additional required transaction signers.
+ * @returns An unsigned transaction draft for external signing.
  */
 export function buildRegisterTransaction(
   memo: string,
@@ -240,6 +271,13 @@ export function buildRegisterTransaction(
  * With additionalRequiredSigners, it returns an unsigned draft so the
  * additional signers can sign the exact compiled Solana transaction message
  * before the fee payer signs.
+ *
+ * @param memo - UTF-8 memo string committed by the instruction.
+ * @param feePayerSigner - Transaction fee payer and final signer.
+ * @param rpc - RPC client used to obtain a recent blockhash.
+ * @param options - Optional additional signer configuration.
+ * @returns A fully signed transaction or an unsigned co-signing draft.
+ * @throws {Error} If signer configuration is invalid or transaction preparation fails.
  */
 export async function buildRegisterTransaction(
   memo: string,
@@ -324,6 +362,12 @@ export async function buildRegisterTransaction(
  * This function does not fetch or change the blockhash, transaction message,
  * instructions, account metas, or fee payer. The returned BuiltTransaction
  * can be passed directly to submitTransaction().
+ *
+ * @param draft - Unmodified unsigned transaction produced by the builder.
+ * @param externalSignatures - One valid signature for every declared additional signer.
+ * @param feePayerSigner - Fee payer whose address is fixed in the draft.
+ * @returns A fully signed transaction ready for submission.
+ * @throws {Error} If the draft, signer set, or any external signature is invalid.
  */
 export async function completeRegisterTransaction(
   draft: RegisterTransactionDraft,
@@ -475,6 +519,11 @@ export async function completeRegisterTransaction(
  * Broadcasts a previously built, fully signed transaction.
  *
  * Returns the precomputed transaction signature.
+ *
+ * @param built - Fully signed wire transaction and its precomputed signature.
+ * @param rpc - RPC client connected to the intended Solana cluster.
+ * @returns The transaction signature after the RPC accepts the broadcast.
+ * @throws When the network rejects the transaction or the RPC request fails.
  */
 export async function submitTransaction(
   built: BuiltTransaction,
@@ -487,11 +536,14 @@ export async function submitTransaction(
 }
 
 /**
- * Current network confirmation state for a transaction.
+ * Latest confirmation information returned by a single Solana status lookup.
  */
 export interface ConfirmationStatus {
+  /** Current transaction confirmation state. */
   status: "pending" | "confirmed" | "finalized" | "failed";
+  /** Inclusion slot when the RPC has reported one. */
   slot?: number;
+  /** Chain-provided Unix timestamp in seconds, when available. */
   blockTime?: number;
 }
 
@@ -500,6 +552,10 @@ export interface ConfirmationStatus {
  *
  * This performs a single RPC lookup and never blocks waiting for confirmation.
  * Callers are expected to poll this method according to their own retry policy.
+ *
+ * @param txSignature - Branded Solana transaction signature to inspect.
+ * @param rpc - RPC client connected to the transaction's cluster.
+ * @returns Current status and any inclusion metadata returned by the RPC.
  */
 export async function pollConfirmation(
   txSignature: Signature,
@@ -530,6 +586,10 @@ export async function pollConfirmation(
  * than jsonParsed. The memo instruction data is decoded locally instead of
  * relying on RPC-provider-specific instruction parsers, ensuring consistent
  * behavior across different Solana RPC implementations.
+ *
+ * @param txSignature - Branded transaction signature to retrieve.
+ * @param rpc - RPC client with historical transaction lookup enabled.
+ * @returns The unique memo instruction's UTF-8 text, or `null` if unavailable or invalid.
  */
 export async function fetchOnChainMemo(
   txSignature: Signature,

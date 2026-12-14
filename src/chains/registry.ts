@@ -13,20 +13,28 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 /**
- * Registry for pluggable chain adapters.
+ * Process-local registry for chain adapter implementations.
  *
- * Duplicate chain identifiers are rejected by default. Applications should
- * register an adapter once during startup and keep the registry stable for the
- * lifetime of the process.
+ * Each chain identifier may be registered once. Every adapter must declare at
+ * least one unique network identifier. Applications should register adapters
+ * during startup and keep the registry stable for the lifetime of the process.
+ *
+ * @remarks
+ * The registry freezes a shallow copy of each adapter and a copied network
+ * array. It does not freeze adapter-owned state, clients, signers, or method
+ * closures.
  */
 export class ChainAdapterRegistry {
   readonly #adapters = new Map<string, ChainAdapter<unknown>>();
 
   /**
-   * Register an adapter for a unique chain identifier.
+   * Register an adapter under its stable chain identifier.
    *
-   * @throws TypeError for malformed adapter metadata.
-   * @throws Error when an adapter for the same chain is already registered.
+   * @typeParam TContext - Adapter-specific context type.
+   * @param adapter - Implementation satisfying the chain adapter contract.
+   * @returns This registry, allowing chained registrations.
+   * @throws {TypeError} If metadata, network declarations, or methods are invalid.
+   * @throws {Error} If an adapter for the chain is already registered.
    */
   register<TContext>(adapter: ChainAdapter<TContext>): this {
     if (
@@ -65,15 +73,28 @@ export class ChainAdapterRegistry {
     return this;
   }
 
-  /** Return whether a chain adapter is registered. */
+  /**
+   * Check whether a chain identifier has an adapter in this registry.
+   *
+   * @param chain - Stable chain identifier to look up.
+   * @returns `true` when an adapter is registered; otherwise `false`.
+   */
   has(chain: string): boolean {
     return this.#adapters.has(chain);
   }
 
   /**
-   * Resolve an adapter by chain identifier.
+   * Retrieve a registered adapter by chain identifier.
    *
-   * @throws Error if no adapter is registered for the chain.
+   * @typeParam TContext - Expected context type at the call site.
+   * @param chain - Stable chain identifier.
+   * @returns The registered adapter.
+   * @throws {Error} If the chain has not been registered.
+   *
+   * @remarks
+   * The registry stores adapters behind a type-erased map. Supplying
+   * `TContext` is a caller-side assertion; use the context type associated
+   * with the adapter registered for this chain.
    */
   get<TContext = unknown>(chain: string): ChainAdapter<TContext> {
     const adapter = this.#adapters.get(chain);
@@ -84,9 +105,13 @@ export class ChainAdapterRegistry {
   }
 
   /**
-   * Resolve an adapter and ensure it supports the requested network.
+   * Retrieve an adapter only when it declares support for the requested network.
    *
-   * @throws Error for unknown chains or unsupported networks.
+   * @typeParam TContext - Expected adapter context type.
+   * @param chain - Stable chain identifier.
+   * @param network - Network identifier to validate.
+   * @returns The adapter registered for the chain.
+   * @throws {Error} If the chain is unknown or the network is unsupported.
    */
   resolve<TContext = unknown>(
     chain: string,
@@ -105,7 +130,11 @@ export class ChainAdapterRegistry {
     return adapter;
   }
 
-  /** Return a frozen snapshot of registered chain/network support. */
+  /**
+   * Return a frozen snapshot of registered chain/network support.
+   *
+   * @returns An immutable array containing each chain and its supported networks.
+   */
   list(): readonly ChainNetworkSupport[] {
     return Object.freeze(
       [...this.#adapters.values()].map((adapter) =>
@@ -118,10 +147,23 @@ export class ChainAdapterRegistry {
   }
 }
 
-/** Default registry used by the MajikNotary facade. */
+/**
+ * Default process-wide adapter registry used by the root package and facade.
+ *
+ * Importing the root package or `@majikah/majik-notary/chains` registers the
+ * built-in Solana adapter in this registry.
+ */
 export const chainAdapterRegistry = new ChainAdapterRegistry();
 
-/** Convenience registration helper for the default process-wide registry. */
+/**
+ * Register an adapter in the default process-wide registry.
+ *
+ * @typeParam TContext - Adapter-specific context type.
+ * @param adapter - Adapter implementation to register.
+ * @returns The same adapter for convenient composition.
+ * @throws {TypeError} For invalid adapter metadata.
+ * @throws {Error} If its chain identifier is already registered.
+ */
 export function registerChainAdapter<TContext>(
   adapter: ChainAdapter<TContext>,
 ): ChainAdapter<TContext> {
@@ -129,7 +171,11 @@ export function registerChainAdapter<TContext>(
   return adapter;
 }
 
-/** Convenience support discovery helper for the default registry. */
+/**
+ * List the chain/network support declared by the default registry.
+ *
+ * @returns A frozen snapshot of the registered adapter metadata.
+ */
 export function listChainAdapters(): readonly ChainNetworkSupport[] {
   return chainAdapterRegistry.list();
 }

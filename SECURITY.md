@@ -1,80 +1,117 @@
 # Security Policy
 
-This document describes the security boundaries of @majikah/majik-notary and how to report a vulnerability.
+This document defines the security responsibilities, trust boundaries, and vulnerability-reporting process for `@majikah/majik-notary`.
+
+Majik Notary is under active development. Review this policy and the API reference before integrating the package. Do not assume an adapter, dependency, network provider, or deployment is audited merely because it is compatible with the public interfaces.
 
 ## Supported versions
 
-Majik Notary is under active development. Only the latest published package version is supported with security fixes. Review release notes before upgrading.
+Only the latest published package version is supported with security fixes. Review the release notes and compatibility guidance before upgrading. Security fixes may require a major or minor update while the package remains in early access.
 
-## What this package does
+## Security responsibilities
 
-Majik Notary creates public blockchain evidence that a particular Majik Signature seal digest was anchored through a registered blockchain adapter. Solana is the first built-in adapter. It:
+Majik Notary is responsible for:
 
-- verifies the stored seal commitment through Majik Signature before creating a new anchor;
-- normalizes historical Notary V1 receipts to the current V2 anchor-record schema;
-- delegates algorithm-tagged digest parsing to Majik Signature's registered hash implementations;
-- constructs the algorithm-tagged V2 memo in the chain-neutral core and delegates submission to a registered chain adapter;
-- retains historical V1 memo compatibility;
-- delegates transaction retrieval and chain-native commitment verification to the selected adapter, while requiring exact memo-to-digest binding in the core.
+- verifying a Majik Signature seal before it creates a new anchor;
+- validating the relationship between a receipt's algorithm-tagged digest and its memo;
+- parsing supported memo and receipt versions without guessing unknown formats;
+- routing submission and verification through the adapter registered for the requested chain and network;
+- validating adapter submission metadata before embedding a new receipt.
 
-Majik Notary does **not** implement file signing, signer identity verification, encryption, key derivation, or private-key storage. Those responsibilities belong to the relevant Majik Signature, Majik Key, or application layers.
+Majik Notary does **not** sign files, establish signer identity, decide whether a signer is trusted, encrypt file contents, derive or store private keys, or guarantee the availability or correctness of a blockchain provider. Those responsibilities belong to Majik Signature, Majik Key, the selected chain adapter, the application, or the infrastructure operator.
 
-## Protocol and migration boundaries
+A valid seal proves consistency with the sealed envelope's commitment. It does not by itself prove that a signer is a particular person, that a signature is authorized, or that the underlying document is truthful.
 
-- **Receipt schema and memo wire format are separate versions.** Current receipts and new memo writes use V2, but a V2 receipt may contain a historical V1 memo. Do not infer one version from the other.
-- **Historical V1 receipts are read-compatible.** The normalizer validates the legacy SHA3-512 digest and memo relationship, then creates a V2 representation.
-- **Committed evidence is immutable.** Migration preserves the exact original memo and transaction signature. Never rebuild or lowercase a memo when verifying a historical transaction.
-- **Normalization is not a new chain transaction.** It changes the in-memory receipt representation only. It does not rewrite a transaction, re-anchor a file, or claim a stronger historical algorithm.
-- **Unknown versions fail closed.** A future receipt or memo version must have an explicit parser, validator, and migration adapter before it is accepted.
-- **V2 memo agility is registry-bound.** Memo V2 includes the namespaced algorithm ID and canonical digest. Parsing delegates algorithm and digest-size validation to MajikHash; unknown algorithms fail closed. V1 remains SHA3-512-only and must never be reinterpreted as V2.
+## Data and privacy
+
+Notary does not persist the source file, upload file contents, or take custody of private keys. For a new anchor, it passes the algorithm-tagged seal digest and canonical memo to the selected adapter. The chain adapter submits the memo using the chain's native transaction format.
+
+The resulting transaction data is public according to the selected ledger's rules. Depending on the chain, public data may include:
+
+- the memo and algorithm-tagged digest;
+- transaction identifier and inclusion metadata;
+- chain/network identifiers and confirmation information;
+- fee-payer or other transaction account addresses.
+
+Do not anchor secrets, personal information, sensitive low-entropy values, or data whose existence must remain confidential. Hashing does not make a low-entropy value private: an observer may be able to guess candidate values and compare their digests.
+
+The caller is responsible for secure file handling, signer protection, RPC credentials, transaction fees, and disclosure decisions.
+
+## Protocol-version boundaries
+
+- **Receipt and memo versions are independent.** A V2 receipt may contain a historical V1 memo if it represents an older transaction. Never infer the memo version from the receipt version.
+- **V1 is a fixed historical contract.** It represents SHA3-512 only. Its committed memo bytes and transaction identifier must be preserved exactly during migration and verification.
+- **V2 is algorithm-tagged.** The algorithm identifier is part of the memo. Digest validation delegates to Majik Signature's registered `MajikHash` algorithms; unsupported algorithms fail closed.
+- **Migration is metadata-only.** V1-to-V2 normalization does not rewrite a committed transaction, change its memo bytes, or claim that the original transaction used V2.
+- **Unknown versions fail closed.** Do not parse, normalize, or accept an unknown future receipt or memo version by guessing its structure.
+- **Receipt normalization is not transaction verification.** Always retrieve and verify the transaction through the appropriate adapter when chain evidence must be checked.
 
 ## Trust boundaries and limitations
 
-- **Seal verification is not signer trust.** A valid seal establishes consistency of the envelope's seal commitment. Applications must separately verify file signatures and decide which signer identities they trust.
-- **The chain context is an input trust boundary.** Verification depends on the selected adapter and the RPC/client response it receives. Use trusted infrastructure or independently operated nodes and compare results where appropriate.
-- **Historical availability depends on the provider.** The selected chain provider must retain the transaction history required to verify older anchors.
-- **Network selection is caller-controlled.** The caller must ensure the adapter context points to the network recorded in the anchor. The core checks that the selected adapter declares support for that network, but cannot independently prove which network an arbitrary client is connected to.
-- **Public disclosure is inherent.** The seal digest, memo, transaction identifier, and associated chain metadata are public on-chain. Do not anchor sensitive low-entropy values or data whose existence itself must remain confidential.
-- **The fee payer is supplied by the caller.** The caller is responsible for protecting the signer's private key, controlling transaction fees, and selecting the intended network.
-- **No file contents are submitted.** Notary sends the memo transaction, not the original file. The caller remains responsible for secure file handling and transport.
+### Chain adapter and provider trust
 
+An application-provided adapter executes in the application's process and is part of the verification trust boundary. The registry validates chain identifiers, declared network names, and the presence of adapter methods. It does not audit adapter code, prove that an RPC client is connected to the declared network, or independently establish ledger consensus.
 
-## Chain-adapter security requirements
+Verification therefore depends on the adapter implementation and the providers or nodes it consults. For higher assurance, use independently operated infrastructure or compare results from multiple trusted providers where the chain supports it.
 
-A third-party or application-provided adapter executes inside the caller's process and is part of the verification trust boundary. An adapter should:
+Historical verification also depends on transaction-history availability. A provider that has pruned old transactions may be unable to verify an otherwise valid historical anchor.
 
-- declare only networks it genuinely supports and validate its client context against the selected network;
-- verify the canonical transaction identity, execution result, inclusion height, and chain-specific finality/reorganization rules;
-- retrieve the committed memo/data value from the actual transaction rather than trusting a caller-provided receipt field;
-- compare the chain-native value byte-for-byte with the expected memo supplied by the Notary core;
-- fail closed for missing transactions, reverted/failed execution, unsupported transaction versions, malformed identifiers, or unavailable historical data.
+### Adapter requirements
 
-Registering an adapter does not make its implementation audited or trustworthy. Applications are responsible for selecting and reviewing the adapters they register.
+A production adapter must:
+
+1. Declare only chain and network identifiers it genuinely supports.
+2. Validate that its client context is connected to the network requested by the caller or recorded in the receipt.
+3. Submit the exact memo supplied by the Notary core and return only after the chain's required confirmation policy has been met.
+4. Retrieve the canonical transaction by its chain-native identifier; do not trust memo or execution data copied from the receipt.
+5. Validate transaction identity, execution success, inclusion metadata, and chain-specific finality/reorganization rules.
+6. Compare the committed memo/data value exactly with `expectedMemo`; do not trim, reconstruct, case-fold, or otherwise normalize it.
+7. Fail closed for missing transactions, malformed identifiers, failed/reverted execution, unsupported transaction formats, incomplete history, and insufficient finality.
+8. Avoid leaking private keys, signing material, provider credentials, or sensitive transaction context through logs and error messages.
+
+The Notary core accepts a new adapter submission only when its returned status is `confirmed` or `finalized`. The adapter is responsible for deciding what those terms mean on its chain. Applications with stricter requirements should select adapters that wait for the appropriate finality guarantee.
+
+### Solana-specific considerations
+
+The built-in adapter supports Solana Devnet and Mainnet Beta. The application supplies the RPC client and fee-payer signer. The signer must be protected by the application; Majik Notary does not export, back up, or manage its secret key.
+
+The registry checks that the Solana adapter declares the selected cluster, but the library cannot prove that an arbitrary RPC endpoint is actually connected to that cluster. The caller must configure and validate the endpoint. For verification, prefer providers that retain historical transaction data.
+
+### Receipt compatibility field
+
+The current Majik Signature V2 receipt schema retains a legacy numeric `slot` property. Majik Notary stores the adapter's generic `inclusionHeight` in that property for compatibility. On non-Solana chains, the value may be a block number or equivalent ledger height. Do not interpret it as a Solana slot unless `chain` is `solana`.
 
 ## Reporting a vulnerability
 
 Please do not publish exploitable security details in a public issue.
 
-Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/Majikah/majik-notary/security) or email [business@majikah.solutions](mailto:business@majikah.solutions) with SECURITY in the subject.
+Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/Majikah/majik-notary/security) or email [business@majikah.solutions](mailto:business@majikah.solutions) with **SECURITY** in the subject.
 
-Include the affected version, impact, reproduction steps or proof of concept, and whether the issue concerns protocol parsing, memo construction, Solana transaction handling, anchor verification, or an integration boundary.
+Include, when possible:
 
-Acknowledgment and remediation are best-effort for this independently maintained project.
+- the affected package version and environment;
+- the affected API, protocol version, adapter, or trust boundary;
+- impact and realistic attack conditions;
+- minimal reproduction steps or a proof of concept;
+- whether the issue involves receipt parsing, memo construction, adapter registration, transaction submission, transaction verification, or signer handling.
+
+Acknowledgment, investigation, and remediation are best-effort for this independently maintained project. Please allow reasonable time for a fix before public disclosure.
 
 ## Scope
 
-In scope:
+The following areas are in scope:
 
-- seal-verification gates before creating an anchor;
-- strict version detection and V1-to-V2 receipt normalization;
-- canonical digest validation, V1/V2 memo compatibility, and memo-to-receipt binding;
+- seal-verification gates before new notarizations;
+- strict receipt-version detection and V1-to-V2 normalization;
+- canonical digest parsing and memo-to-digest binding;
+- V1/V2 memo compatibility and preservation of historical committed bytes;
 - chain-adapter registration, chain/network selection, and adapter isolation;
-- chain-native commitment retrieval and memo decoding (including Solana Memo Program identification);
-- transaction submission and confirmation handling;
-- compatibility with historical V1 evidence, current V2 receipts, and pluggable chain adapters;
-- unsafe assumptions about RPC results or caller-supplied network configuration.
+- chain-native commitment retrieval, transaction identity, execution, and finality verification;
+- Solana Memo Program identification and memo decoding;
+- unsafe assumptions about RPC responses, provider history, or caller-supplied network configuration;
+- accidental disclosure or mishandling of signer material or provider credentials by package code.
 
-Issues in cryptographic primitives or key management should also be reported to the respective upstream Majik Signature or Majik Key project.
+Issues in cryptographic primitives, hashing, signing, or key management should also be reported to the respective upstream Majik Signature or Majik Key project.
 
 ## License
 

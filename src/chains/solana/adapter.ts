@@ -15,18 +15,32 @@ import {
   toKitSignature,
 } from "./index.js";
 
-/** Solana RPC and optional transaction signer supplied to this adapter. */
+/**
+ * Context required by the built-in Solana chain adapter.
+ *
+ * @remarks
+ * A fee payer is required for new notarizations but not for read-only anchor
+ * verification. The supplied RPC client must target the network selected in
+ * the notarization options or recorded in the anchor receipt.
+ */
 export interface SolanaChainContext {
+  /** Solana RPC client used for submission and/or transaction lookup. */
   readonly rpc: Rpc<SolanaRpcApi>;
-  /** Required for notarization; not required for verification. */
+  /** Required to submit a new transaction; not required for verification. */
   readonly feePayerSigner?: KeyPairSigner;
 }
 
-/** Context accepted by the adapter, including the historical raw-RPC form. */
+/**
+ * Context forms accepted by the Solana adapter.
+ *
+ * The raw RPC form remains supported for compatibility with earlier
+ * `verifyOnChain(anchor, rpc)` integrations.
+ */
 export type SolanaChainContextInput =
   | SolanaChainContext
   | Rpc<SolanaRpcApi>;
 
+/** Normalize the object and legacy raw-RPC context forms. */
 function resolveContext(
   context: SolanaChainContextInput,
 ): SolanaChainContext {
@@ -52,6 +66,14 @@ export const solanaChainAdapter: ChainAdapter<SolanaChainContextInput> =
     chain: NOTARY_CHAIN,
     networks: Object.freeze(["devnet", "mainnet-beta"] as const),
 
+    /**
+     * Build, sign, submit, and confirm a Solana SPL Memo transaction.
+     *
+     * @param request - Memo and transaction context supplied by the Notary core.
+     * @returns Confirmed transaction identity and inclusion metadata.
+     * @throws {TypeError} When no fee-payer signer is supplied.
+     * @throws {Error} When submission fails, confirmation times out, or execution fails.
+     */
     async submitAnchor(
       request: ChainAnchorRequest<SolanaChainContextInput>,
     ): Promise<ChainAnchorSubmission> {
@@ -101,6 +123,12 @@ export const solanaChainAdapter: ChainAdapter<SolanaChainContextInput> =
       };
     },
 
+    /**
+     * Retrieve and verify the exact memo and live confirmation state of a Solana transaction.
+     *
+     * @param request - Canonical anchor, exact memo expected by the core, and RPC context.
+     * @returns Whether the transaction exists, contains the exact memo, and is confirmed.
+     */
     async verifyAnchor({
       anchor,
       expectedMemo,
@@ -143,7 +171,12 @@ export const solanaChainAdapter: ChainAdapter<SolanaChainContextInput> =
     },
   });
 
-/** Explicit type guard/helper for Solana adapter network names. */
+/**
+ * Check whether a string names a cluster supported by the built-in adapter.
+ *
+ * @param value - Untrusted network identifier.
+ * @returns A type predicate for `NotaryNetwork`.
+ */
 export function isSolanaNetwork(value: string): value is NotaryNetwork {
   return value === "devnet" || value === "mainnet-beta";
 }

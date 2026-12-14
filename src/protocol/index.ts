@@ -62,13 +62,22 @@ export {
   NOTARY_MEMO_PROTOCOL_VERSION as NOTARY_MEMO_V1_PROTOCOL_VERSION,
 } from "./v1/memo.js";
 
-/** Accepted historical or current anchor-record input. */
+/**
+ * Receipt input accepted by the normalizer and verification facade.
+ * The union includes the historical Majik Signature V1 record and current V2.
+ */
 export type NotaryAnchorInput = MajikChainAnchor | ChainAnchorV2;
 
-/** Canonical output shape returned by every normalization API. */
+/**
+ * Canonical current receipt shape returned by every normalization API.
+ * This currently aliases Majik Signature's `ChainAnchorV2`.
+ */
 export type CanonicalNotaryAnchor = ChainAnchorV2;
 
-/** Parsed memo data from any memo protocol accepted by this release. */
+/**
+ * Parsed result from either memo protocol supported by this release.
+ * The concrete variant is discriminated by its `version` property.
+ */
 export type ParsedNotaryMemo =
   | ReturnType<typeof parseMemoV1Internal>
   | ReturnType<typeof parseMemoV2Internal>;
@@ -76,7 +85,9 @@ export type ParsedNotaryMemo =
 /**
  * Identify a supported receipt schema version without changing the input.
  *
- * @throws TypeError for malformed input and unsupported future versions.
+ * @param input - Untrusted receipt-like value.
+ * @returns The supported receipt version (1 or 2).
+ * @throws {TypeError} For malformed input and unsupported future versions.
  */
 export function getNotaryAnchorVersion(input: unknown): 1 | 2 {
   if (
@@ -100,6 +111,10 @@ export function getNotaryAnchorVersion(input: unknown): 1 | 2 {
  *
  * This is deliberately one-way: the public read/verify path never downgrades
  * a V2 receipt to a legacy V1 representation.
+ *
+ * @param input - Historical V1 or current V2 receipt-like value.
+ * @returns A validated, canonical V2 anchor.
+ * @throws {TypeError} If the receipt or its version-specific fields are invalid.
  */
 export function normalizeAnchor(input: unknown): ChainAnchorV2 {
   switch (getNotaryAnchorVersion(input)) {
@@ -110,7 +125,13 @@ export function normalizeAnchor(input: unknown): ChainAnchorV2 {
   }
 }
 
-/** Normalize a collection of mixed V1/V2 receipts to the latest V2 shape. */
+/**
+ * Normalize a collection of mixed V1/V2 receipts to the latest V2 shape.
+ *
+ * @param inputs - Receipt-like values to normalize.
+ * @returns Canonical V2 receipts in the same order as the input.
+ * @throws {TypeError} If the input is not an array or a receipt is invalid.
+ */
 export function normalizeAnchors(
   inputs: readonly unknown[],
 ): ChainAnchorV2[] {
@@ -124,6 +145,9 @@ export function normalizeAnchors(
 /**
  * Parse a memo using the supported wire-protocol versions.
  * V2 is attempted first; historical V1 is retained as a fallback.
+ *
+ * @param memo - Raw memo string retrieved from a chain transaction.
+ * @returns Parsed version-specific memo data, or `null` for an unsupported format.
  */
 export function parseMemo(memo: string): ParsedNotaryMemo | null {
   return parseMemoV2Internal(memo) ?? parseMemoV1Internal(memo);
@@ -133,6 +157,9 @@ export function parseMemo(memo: string): ParsedNotaryMemo | null {
  * Extract the digest's hexadecimal value from any supported memo version.
  *
  * For algorithm-aware processing, use parseMemo() and retain its algorithm ID.
+ *
+ * @param memo - Raw memo string to inspect.
+ * @returns Canonical lowercase digest hex, or `null` when the memo is invalid.
  */
 export function extractSealHash(memo: string): string | null {
   const parsedV2 = parseMemoV2Internal(memo);

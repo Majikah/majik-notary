@@ -1,286 +1,261 @@
 # Majik Notary
 
-
-
 [![Developed by Zelijah](https://img.shields.io/badge/Developed%20by-Zelijah-red?logo=github&logoColor=white&style=for-the-badge)](https://thezelijah.world) ![GitHub Sponsors](https://img.shields.io/github/sponsors/jedlsf?style=for-the-badge&label=Sponsors&link=https%3A%2F%2Fgithub.com%2Fsponsors%2Fjedlsf)
 
 ![npm](https://img.shields.io/npm/v/@majikah/majik-notary) ![npm downloads](https://img.shields.io/npm/dm/@majikah/majik-notary) [![Socket Badge](https://badge.socket.dev/npm/package/@majikah/majik-notary)](https://badge.socket.dev/npm/package/@majikah/majik-notary) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) ![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)
 
-[![IANA MJKMSG](https://img.shields.io/badge/IANA-vnd.majikah.mjksig-green?style=for-the-badge)](https://www.iana.org/assignments/media-types/application/vnd.majikah.mjksig)
-
-> Versioned blockchain notarization and proof-of-existence for sealed Majik Signature files.
+> Chain-neutral blockchain notarization for sealed Majik Signature files, with versioned memo protocols and pluggable chain adapters.
 
 ---
 
 > [!IMPORTANT]
 > **Early Access**
 >
-> Majik Notary is under active development. Its public APIs and end-user workflows have not yet been officially released.
+> Majik Notary is under active development. Public APIs and end-user workflows have not yet been declared stable for general production use. Review the versioned API and security documentation before integrating.
 
-Majik Notary anchors algorithm-tagged seal digests from files sealed with [@majikah/majik-signature](https://www.npmjs.com/package/@majikah/majik-signature). Its core is chain-neutral and uses registered adapters for chain submission and verification. Solana is the first built-in adapter. New transactions use the algorithm-agile Notary Memo V2 format; historical V1 memo transactions remain verifiable.
+Majik Notary anchors algorithm-tagged seal digests from files sealed with [@majikah/majik-signature](https://www.npmjs.com/package/@majikah/majik-signature). Its core is chain-neutral: registered adapters submit commitments to a ledger and independently retrieve and verify them. Solana is the first built-in adapter.
 
-Majik Signature remains responsible for signing, sealing, and verifying files. Majik Notary submits a digest memo to the selected chain and embeds a confirmed V2 chain-anchor receipt. It never uploads file contents.
+Majik Signature remains responsible for file signing, seal creation, and cryptographic verification. Notary verifies the seal before anchoring, creates a canonical memo, delegates the transaction to the selected adapter, and embeds the resulting chain receipt in the file envelope. **File contents are never uploaded or sent to a chain RPC by this library.**
 
-## Design principles
+## Capabilities
 
-- **Version every protocol boundary.** Anchor receipt schemas, on-chain memo formats, and chain adapters are versioned independently. A receipt version must not be mistaken for a memo version or a chain SDK version.
-- **Read old data; write the newest data.** Historical Notary V1 receipts are accepted and normalized to the current V2 ChainAnchorV2 shape. New notarizations always produce V2 receipts.
-- **Never rewrite committed evidence.** A migrated receipt preserves the exact memo bytes and transaction signature already committed on-chain. Normalization changes the metadata representation only.
-- **Delegate cryptographic agility.** V2 digest parsing uses MajikHash and the algorithms registered by Majik Signature. A chain memo protocol may support a narrower algorithm set until that protocol is explicitly upgraded.
-- **Keep chain implementations isolated.** The core depends on the ChainAdapter contract and registry. Solana RPC, transaction, and Memo Program logic lives only under src/chains/solana.
-
-## Features
-
-- Majik Signature V2 chain-anchor integration
-- Algorithm-tagged digest normalization through Majik Signature's hash registry
-- Versioned receipt schemas with V1-to-V2 migration
-- Independent on-chain memo and transaction-status verification
-- Compatibility with historical Notary V1 SHA3-512 memo transactions and V1 anchor records
-- Pluggable chain-adapter contract and runtime registry
-- Built-in Solana Devnet and Mainnet Beta adapter
-- Private fee-payer and optional external transaction co-signing workflows
-- No file-content upload
+- Chain-neutral notarization and verification through a typed adapter contract.
+- Built-in Solana Devnet and Mainnet Beta support.
+- Algorithm-tagged memo V2, with explicit V1 compatibility for historical evidence.
+- Versioned anchor receipts with one-way V1-to-V2 normalization.
+- Adapter registry with chain/network validation and duplicate-registration protection.
+- External Solana transaction co-signing utilities.
+- No Notary-hosted file storage, file-content upload, or private-key custody.
 
 ## Installation
 
-    npm install @majikah/majik-notary
+```bash
+npm install @majikah/majik-notary
+```
 
-## Architecture
+Use Node.js 22.12 or newer. The package is designed for TypeScript and ESM consumers.
 
-    src/
-      index.ts                    Stable package entry point
-      majik-notary.ts              Public facade; always emits current receipts
-      protocol/
-        index.ts                   Version detection and normalization facade
-        v1/
-          anchor.ts                Historical receipt reader and V1 -> V2 migration
-          memo.ts                  Immutable historical on-chain memo protocol V1
-        v2/
-          anchor.ts                Current algorithm-agile receipt validation
-          memo.ts                  Current algorithm-tagged on-chain memo protocol V2
-        verify-memo.ts              Version-aware receipt-to-memo validation
-      chains/
-        index.ts                   Chain contracts, registry, and built-in adapter registration
-        types.ts                   Chain-neutral submit/verify adapter contracts
-        registry.ts                Adapter registration and network resolution
-        solana/
-          adapter.ts               Solana implementation of the chain adapter contract
-          constants.ts             Solana-specific chain and program constants
-          index.ts                 Solana RPC, transaction, and confirmation primitives
-      core/
-        constants.ts               Compatibility re-export
-        memo.ts                    Compatibility re-export
-        solana.ts                  Compatibility re-export
+## Quick start
 
-Anchor receipt schemas, memo formats, and chain adapters are independently versioned. The V2 memo is chain-neutral: an adapter decides how that commitment is represented and confirmed on its ledger. The current V2 receipt schema retains its legacy numeric slot field as the adapter's inclusion height (a Solana slot, EVM block number, or equivalent); a future receipt revision can give that value a more descriptive field name. The V1 memo parser remains immutable so historical transactions can still be verified without rewriting their committed bytes.
+The file must already be signed and sealed by Majik Signature. Supply the chain, network, and adapter context explicitly:
 
-## How notarization works
+```ts
+import {
+  MajikNotary,
+  createRpcClientByNetwork,
+} from "@majikah/majik-notary";
 
-1. The application supplies an already-signed and sealed file.
-2. Notary recomputes and verifies the seal before spending a transaction fee.
-3. Notary obtains the algorithm-tagged digest from Signature V2.
-4. The V2 memo protocol builds a canonical algorithm-tagged commitment.
-5. The registered chain adapter submits that commitment using its chain-native transaction format and waits for confirmation.
-6. The confirmed transaction metadata is normalized into the current V2 anchor receipt and embedded in the file.
+// The caller owns and supplies the fee-payer signer.
+const rpc = createRpcClientByNetwork("devnet");
 
-Only the algorithm-tagged seal digest and Notary memo are written on-chain. File bytes are not sent to the blockchain RPC.
-
-## Notarize a file
-
-The network must be stated explicitly and must match the supplied RPC endpoint.
-
-    import {
-      MajikNotary,
-      createRpcClientByNetwork,
-    } from "@majikah/majik-notary";
-
-    const rpc = createRpcClientByNetwork("devnet");
-
-    const { blob: notarizedFile, anchor } = await MajikNotary.notarize(
-      sealedFile,
-      feePayerSigner,
+const { blob: notarizedFile, anchor } = await MajikNotary.notarize(
+  sealedFile,
+  {
+    chain: "solana",
+    network: "devnet",
+    context: {
       rpc,
-      {
-        network: "devnet",
-        pollIntervalMs: 1_000,
-        timeoutMs: 30_000,
-      },
-    );
+      feePayerSigner,
+    },
+    pollIntervalMs: 1_000,
+    timeoutMs: 30_000,
+  },
+);
+```
 
-    // anchor is always the current ChainAnchorV2 representation.
-    // notarizedFile contains the embedded V2 chain-anchor receipt.
+The returned `notarizedFile` contains the canonical V2 anchor receipt. The receipt records the chain, network, algorithm-tagged digest, exact memo, transaction identifier, inclusion metadata, and confirmation state.
 
-Mainnet requires an explicitly configured RPC endpoint:
+### Verify an anchor
 
-    import { createRpcClient } from "@majikah/majik-notary";
+Retrieve the receipt from the notarized file through Majik Signature, then verify it against the selected chain adapter:
 
-    const mainnetRpc = createRpcClient("https://your-mainnet-rpc.example");
+```ts
+import { MajikSignature } from "@majikah/majik-signature";
 
-Use network: "mainnet-beta" when notarizing through that endpoint.
+const anchors = await MajikSignature.getChainAnchors(notarizedFile);
 
-## Protocol versions and migration
+const result = await MajikNotary.verifyOnChain(
+  anchors[0],
+  { rpc },
+);
 
-### Receipt schema migration
+if (!result.valid) {
+  throw new Error(result.reason ?? "Anchor verification failed");
+}
+```
 
-The public normalizer accepts historical V1 and current V2 anchor records. It always returns the current V2 ChainAnchorV2 shape:
+For Solana, verification accepts either `{ rpc }` or the historical raw RPC client form. For custom adapters, pass the context expected by that adapter. The context must connect to the same network recorded in the receipt.
 
-    import {
-      MajikNotary,
-      normalizeAnchor,
-      normalizeAnchors,
-    } from "@majikah/majik-notary";
+### Configure Mainnet Beta
 
-    const latestReceipt = normalizeAnchor(historicalReceipt);
-    const latestReceipts = normalizeAnchors(mixedVersionReceipts);
+Mainnet RPC endpoints are intentionally not hard-coded. Choose a trusted provider and configure it explicitly:
 
-    // The facade exposes the same normalization contract.
-    const normalized = MajikNotary.normalizeAnchor(historicalReceipt);
+```ts
+import { createRpcClient } from "@majikah/majik-notary";
 
-A V1 receipt stores chain, network, and an SHA3-512 digest inside payload. V2 stores those fields at the top level and represents its digest as an algorithm-tagged HashEntry.
+const mainnetRpc = createRpcClient(process.env.SOLANA_MAINNET_RPC_URL!);
 
-Migration validates the legacy memo against the recorded digest, lowercases the normalized digest, and preserves the original memo bytes, transaction signature, slot, block time, confirmation timestamp, and status. It does not submit a new transaction and does not rewrite the memo. Unknown future receipt versions are rejected rather than guessed; add an explicit migration adapter when a new version is introduced.
+const result = await MajikNotary.notarize(sealedFile, {
+  chain: "solana",
+  network: "mainnet-beta",
+  context: {
+    rpc: mainnetRpc,
+    feePayerSigner,
+  },
+});
+```
 
-### Memo protocol V2 and historical V1 compatibility
-
-New notarizations emit this algorithm-tagged wire format:
-
-    majik-notary-v-2:{namespaced-algorithm-id}:{lowercase-hex-digest}
-
-For example, a SHA-256 commitment is encoded as:
-
-    majik-notary-v-2:hash:sha-256:{64 lowercase hexadecimal characters}
-
-The algorithm identifier is part of the memo. V2 parsing delegates validation and digest-length enforcement to MajikHash, so algorithms registered by Majik Signature can be represented without guessing from the digest length. The V2 parser rejects unknown algorithms, malformed digest sizes, and non-canonical uppercase encodings.
-
-The root `buildMemo()` and `MajikNotary.buildMemo()` helpers now emit V2. Prefer passing an algorithm-tagged HashEntry or MajikHash. For source compatibility, a bare 128-character hexadecimal string is still interpreted as the historical SHA3-512 input, but new integrations should pass the algorithm explicitly.
-
-V1 remains a read-and-verify compatibility protocol:
-
-    majik-notary-v-1:{128-character SHA3-512 digest}
-
-Use `buildMemoV1()` or `MajikNotary.buildMemoV1()` only when an integration explicitly needs to create a legacy V1 memo. Existing V1 receipts retain their exact original memo bytes and transaction signature; verification does not rewrite or re-submit historical evidence.
-
-Receipt versions and memo versions are independent. A V2 receipt may legitimately contain a V1 memo when it represents a historical transaction. Unknown future receipt or memo versions fail closed until an explicit parser and migration/verification path is added.
-
-### Version-specific imports
-
-The package exposes explicit subpaths for integrations that need to work at a protocol boundary:
-
-    import { buildMemoV1, parseMemoV1 } from "@majikah/majik-notary/protocol/v1";
-    import { buildMemoV2, parseMemoV2 } from "@majikah/majik-notary/protocol/v2";
-    import { buildMemo } from "@majikah/majik-notary";
-    import { normalizeV2Anchor } from "@majikah/majik-notary/protocol/v2";
-    import { createRpcClient } from "@majikah/majik-notary/chains/solana";
-
-The root package entry point emits the latest memo and receipt formats.
-
+Do not use the example environment variable as a substitute for validating the endpoint and its network.
 
 ## Chain adapters
 
-The Notary core is not tied to a particular blockchain. It owns seal verification, V2 memo construction, receipt normalization, and envelope registration. A chain adapter owns only the chain-specific operations: submitting a memo commitment, waiting for inclusion/finality, retrieving the committed value, and verifying the transaction.
+The Notary core owns seal verification, memo/digest validation, receipt normalization, and Majik Signature envelope registration. A chain adapter owns chain-native transaction submission, retrieval, exact commitment comparison, and finality checks.
 
-The built-in Solana adapter is registered automatically. Other adapters can be implemented in the application or in separate packages and registered during startup. Register each chain identifier once; duplicate registrations are rejected, and every adapter declares the networks it supports.
+The built-in Solana adapter is registered automatically when the package root or `@majikah/majik-notary/chains` entry point is imported. Additional adapters can be implemented by an application or a separate package and registered during startup:
 
-A custom adapter implements the exported ChainAdapter contract:
+```ts
+import {
+  MajikNotary,
+  type ChainAdapter,
+} from "@majikah/majik-notary";
 
-    import {
-      MajikNotary,
-      type ChainAdapter,
-    } from "@majikah/majik-notary";
+interface MyChainContext {
+  client: MyChainClient;
+  signer: MyChainSigner;
+}
 
-    interface MyChainContext {
-      client: MyChainClient;
-      signer: MyChainSigner;
-    }
+const myChainAdapter: ChainAdapter<MyChainContext> = {
+  chain: "my-chain",
+  networks: ["testnet", "mainnet"],
 
-    const myChainAdapter: ChainAdapter<MyChainContext> = {
-      chain: "my-chain",
-      networks: ["testnet", "mainnet"],
-
-      async submitAnchor({ memo, network, context }) {
-        // Submit memo using the chain's native transaction/data mechanism.
-        // Wait for confirmation/finality before returning.
-        return {
-          txSignature: "chain-native-transaction-id",
-          inclusionHeight: 123,
-          blockTime: 1_797_000_000,
-          status: "confirmed",
-        };
-      },
-
-      async verifyAnchor({ anchor, expectedMemo, context }) {
-        // Retrieve the transaction from the selected network.
-        // Verify its chain-native memo/data field equals expectedMemo exactly.
-        // Reject failed execution, malformed receipts, and non-final transactions.
-        throw new Error("Implement chain-specific transaction verification");
-      },
-    };
-
-    MajikNotary.registerChainAdapter(myChainAdapter);
-
-    const result = await MajikNotary.notarize(sealedFile, {
-      chain: "my-chain",
-      network: "testnet",
-      context: myChainContext,
+  async submitAnchor({ memo, network, context, timeoutMs }) {
+    // Use the chain SDK to submit the exact memo and await confirmation.
+    const transaction = await submitMyChainMemo({
+      client: context.client,
+      signer: context.signer,
+      network,
+      memo,
+      timeoutMs,
     });
 
-    const verification = await MajikNotary.verifyOnChain(
-      result.anchor,
-      myChainContext,
+    return {
+      txSignature: transaction.id,
+      inclusionHeight: transaction.height,
+      blockTime: transaction.blockTime,
+      status: transaction.finalized ? "finalized" : "confirmed",
+    };
+  },
+
+  async verifyAnchor({ anchor, expectedMemo, context }) {
+    // Retrieve the transaction from the selected network.
+    const transaction = await getMyChainTransaction(
+      context.client,
+      anchor.txSignature,
     );
 
-The snippet shows the adapter contract only; the verification method must implement transaction retrieval, exact memo matching, and finality checks before returning valid. It does not imply that an additional chain is already implemented or audited. A production adapter must validate the chain/network context, verify the exact committed memo bytes, handle reorgs and finality appropriately, and reject malformed transaction identifiers. For new adapters, prefer a dedicated package or isolated module so chain SDK dependencies do not leak into the Notary core.
-
-The existing Solana-specific transaction helpers remain available under the Solana subpath. Existing calls to the four-argument Solana notarize overload continue to work, but new integrations should use the chain-neutral options object.
-
-## Verify an anchor
-
-Verification accepts either historical V1 or current V2 receipts. It normalizes the input, validates the memo-to-digest relationship, and delegates transaction retrieval, exact memo comparison, and live finality checks to the adapter registered for the receipt's chain. The embedded status is never trusted.
-
-    const anchors = await MajikSignature.getChainAnchors(notarizedFile);
-    const result = await MajikNotary.verifyOnChain(anchors[0], rpc);
-
-    if (!result.valid) {
-      throw new Error(result.reason ?? "Anchor verification failed");
+    if (!transaction || transaction.memo !== expectedMemo) {
+      return { valid: false, reason: "Committed memo does not match" };
     }
 
-The supplied adapter context must point to the network recorded in the anchor. For long-term independent verification, use a provider that retains historical transaction data.
+    // Also validate execution success and the chain's finality/reorg policy.
+    return { valid: await isMyChainTransactionFinal(transaction) };
+  },
+};
 
-## Security model
+MajikNotary.registerChainAdapter(myChainAdapter);
+```
 
-Majik Notary does not sign or verify the file's signer records; those operations belong to Majik Signature. Notary verifies the file seal commitment before anchoring, but applications must still verify the file's signatures and signer trust independently.
+The chain SDK functions in this example are application-defined placeholders, not exports from Majik Notary. A production adapter must validate the selected network, retrieve data from the canonical transaction, compare the exact committed memo value, and fail closed for failed execution, malformed identifiers, unavailable history, or insufficient finality. Registering an adapter does not audit or endorse its implementation.
 
-Notary does not persist files, file contents, or private keys. The fee-payer signer is supplied by the caller and signs the Solana transaction through the Solana SDK. The caller is responsible for securing that signer and selecting the correct RPC network.
+See [API_REFERENCE.md](API_REFERENCE.md#chain-adapters) for the complete contract and [SECURITY.md](SECURITY.md) for the adapter trust requirements.
 
-See [SECURITY.md](SECURITY.md) for the package-specific security policy.
+## Protocol and receipt versions
 
-## Relationship with Majik Signature
+Receipt schemas and memo wire formats are versioned independently.
 
-| Component | Responsibility |
+| Surface | Current behavior |
 | --- | --- |
-| @majikah/majik-signature | Signs, seals, verifies, and stores V2 anchor receipts in the file envelope |
-| @majikah/majik-notary | Normalizes receipt versions and submits/verifies external chain transactions |
-| Chain adapter | Submits and verifies the chain-native transaction carrying the Notary memo commitment |
-| Application | Supplies adapter-specific client/signer context, network selection, and signer-trust decisions |
+| Anchor receipt | V2 is emitted for new notarizations; historical V1 is normalized on read |
+| Memo protocol | V2 is emitted for new transactions; V1 remains readable and verifiable |
+| Chain adapters | Independently registered by chain identifier and supported network |
+
+### Memo V2
+
+New transactions use an algorithm-tagged memo:
+
+```text
+majik-notary-v-2:{namespaced-algorithm-id}:{lowercase-hex-digest}
+```
+
+For SHA-256, the memo contains the algorithm identifier `hash:sha-256` followed by a 64-character lowercase hexadecimal digest. The algorithm is explicit; it is never inferred from digest length. Parsing delegates algorithm and digest-size checks to Majik Signature's `MajikHash` registry.
+
+The current `buildMemo()` helper emits V2. Prefer an algorithm-tagged `HashEntry` or `MajikHash`. A bare 128-character hexadecimal string is retained only as a compatibility input and is interpreted as SHA3-512.
+
+### Historical Memo V1
+
+V1 uses the immutable SHA3-512-only format:
+
+```text
+majik-notary-v-1:{128-character SHA3-512 digest}
+```
+
+V1 transactions remain verifiable. Their exact committed memo bytes and transaction identifiers are preserved during receipt normalization; migration does not submit a new transaction or rewrite historical evidence. Use `buildMemoV1()` only when an integration explicitly needs to create a legacy memo.
+
+Unknown future receipt or memo versions fail closed until an explicit parser and validation path is implemented.
+
+## Solana transaction co-signing
+
+The Solana utilities can prepare an unsigned memo transaction for external required signers. Each additional signer signs the exact compiled transaction message; Majik Notary verifies those Ed25519 signatures before the fee payer signs last.
+
+The core flow is:
+
+1. Build a draft with `buildRegisterTransaction(..., { additionalRequiredSigners })`.
+2. Distribute `messageBytes` and collect a signature from each declared signer.
+3. Call `completeRegisterTransaction()` with the unchanged draft, signatures, and fee payer.
+4. Submit the returned `BuiltTransaction` using `submitTransaction()`.
+
+The draft's blockhash, fee payer, message bytes, instructions, and signer set must remain unchanged. See the [Solana API reference](API_REFERENCE.md#solana-transaction-utilities).
+
+## Architecture
+
+```text
+src/
+  index.ts
+  majik-notary.ts
+  protocol/
+    v1/                 Historical memo reader and receipt migration
+    v2/                 Current memo writer and receipt normalizer
+    verify-memo.ts      Version-aware memo-to-digest validation
+  chains/
+    types.ts            ChainAdapter and request/result contracts
+    registry.ts         Adapter registration and network lookup
+    solana/
+      adapter.ts        Built-in Solana ChainAdapter
+      index.ts          Solana RPC and transaction utilities
+```
+
+Protocol versions, receipt versions, and chain adapters are separate extension points. The current Majik Signature V2 receipt still uses its historical `slot` property to store the adapter's generic `inclusionHeight` for compatibility. Treat it as an inclusion height, not as a field exclusive to Solana.
+
+## Documentation
+
+- [API Reference](API_REFERENCE.md) — public exports, types, classes, methods, protocol helpers, and Solana utilities.
+- [Security Policy](SECURITY.md) — trust boundaries, adapter requirements, disclosure model, and reporting.
+- [License](LICENSE) — Apache-2.0.
 
 ## Development
 
-    npm ci
-    npm run typecheck
-    npm test
-    npm run build
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
 
-The deterministic unit tests run without an RPC credential. Solana Devnet integration tests are enabled when VITE_HELIUS_API_KEY is set; otherwise that integration suite is skipped.
+The deterministic test suite does not require RPC credentials. Solana Devnet integration tests are enabled when `VITE_HELIUS_API_KEY` is set; otherwise that integration suite is skipped.
 
 ## Contributing
 
-If you want to contribute or help extend support to more platforms or file formats, reach out via email. All contributions are welcome!
-
----
-
-## License
-
-[Apache-2.0](LICENSE) — free for personal and commercial use.
+Contributions to protocol compatibility, chain adapters, documentation, and tests are welcome. Before proposing a new adapter, document its chain/network identifiers, transaction lookup strategy, exact memo extraction, finality policy, and trust assumptions.
 
 ---
 
@@ -288,15 +263,13 @@ If you want to contribute or help extend support to more platforms or file forma
 
 Developed by **Josef Elijah Fabian (Zelijah)** | [Majikah Solutions OPC](https://majikah.solutions/about)
 
-**Developer**: [Josef Elijah Fabian](https://github.com/jedlsf)
-**GitHub**: [https://github.com/Majikah](https://github.com/Majikah)
-**Project Repository**: [https://github.com/Majikah/majik-notary](https://github.com/Majikah/majik-notary)
+- **GitHub:** [Majikah](https://github.com/Majikah)
+- **Repository:** [Majik Notary](https://github.com/Majikah/majik-notary)
+- **Business Email:** [business@majikah.solutions](mailto:business@majikah.solutions)
+- **Website:** [majikah.solutions](https://majikah.solutions)
 
 ---
 
-## Contact
+## License
 
-- **Business Email**: [business@majikah.solutions](mailto:business@majikah.solutions)
-- **Official Website**: [https://www.thezelijah.world](https://www.thezelijah.world)
-- **Majikah Ecosystem**: [https://majikah.solutions](https://majikah.solutions)
-
+[Apache-2.0](LICENSE) — free for personal and commercial use.
