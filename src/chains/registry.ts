@@ -59,7 +59,7 @@ export class ChainAdapterRegistry {
     const registered = Object.freeze({
       ...adapter,
       networks: Object.freeze(networks),
-    }) as ChainAdapter<unknown>;
+    }) as unknown as ChainAdapter<unknown>;
 
     this.#adapters.set(adapter.chain, registered);
     return this;

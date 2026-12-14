@@ -34,7 +34,7 @@ Majik Notary does **not** implement file signing, signer identity verification, 
 - **The chain context is an input trust boundary.** Verification depends on the selected adapter and the RPC/client response it receives. Use trusted infrastructure or independently operated nodes and compare results where appropriate.
 - **Historical availability depends on the provider.** The selected chain provider must retain the transaction history required to verify older anchors.
 - **Network selection is caller-controlled.** The caller must ensure the adapter context points to the network recorded in the anchor. The core checks that the selected adapter declares support for that network, but cannot independently prove which network an arbitrary client is connected to.
-- **Public disclosure is inherent.** The seal digest, memo, transaction signature, and associated Solana metadata are public on-chain. Do not anchor sensitive low-entropy values or data whose existence itself must remain confidential.
+- **Public disclosure is inherent.** The seal digest, memo, transaction identifier, and associated chain metadata are public on-chain. Do not anchor sensitive low-entropy values or data whose existence itself must remain confidential.
 - **The fee payer is supplied by the caller.** The caller is responsible for protecting the signer's private key, controlling transaction fees, and selecting the intended network.
 - **No file contents are submitted.** Notary sends the memo transaction, not the original file. The caller remains responsible for secure file handling and transport.
 

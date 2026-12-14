@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HASH_ALGORITHM_ID } from "@majikah/majik-signature";
 
 import {
   ChainAdapterRegistry,
@@ -124,7 +125,7 @@ describe("ChainAdapterRegistry", () => {
       chain: "test-ledger",
       network: "testnet",
       digest: {
-        alg: "hash:sha-256" as never,
+        alg: HASH_ALGORITHM_ID.SHA_256,
         hash: "ab".repeat(32),
       },
       memo: "memo-v2",
@@ -147,7 +148,7 @@ describe("ChainAdapterRegistry", () => {
         chain: "test-ledger",
         network: "testnet",
         digest: {
-          alg: "hash:sha-256" as never,
+          alg: HASH_ALGORITHM_ID.SHA_256,
           hash: "ab".repeat(32),
         },
         memo: "memo-v2",

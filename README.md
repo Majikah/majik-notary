@@ -77,7 +77,7 @@ Anchor receipt schemas, memo formats, and chain adapters are independently versi
 5. The registered chain adapter submits that commitment using its chain-native transaction format and waits for confirmation.
 6. The confirmed transaction metadata is normalized into the current V2 anchor receipt and embedded in the file.
 
-Only the seal digest and memo-domain prefix are written on-chain. File bytes are not sent to the blockchain RPC.
+Only the algorithm-tagged seal digest and Notary memo are written on-chain. File bytes are not sent to the blockchain RPC.
 
 ## Notarize a file
 
@@ -222,13 +222,13 @@ A custom adapter implements the exported ChainAdapter contract:
       myChainContext,
     );
 
-The snippet shows the adapter contract only; it does not imply that an additional chain is already implemented or audited. A production adapter must validate the chain/network context, verify the exact committed memo bytes, handle reorgs and finality appropriately, and reject malformed transaction identifiers. For new adapters, prefer a dedicated package or isolated module so chain SDK dependencies do not leak into the Notary core.
+The snippet shows the adapter contract only; the verification method must implement transaction retrieval, exact memo matching, and finality checks before returning valid. It does not imply that an additional chain is already implemented or audited. A production adapter must validate the chain/network context, verify the exact committed memo bytes, handle reorgs and finality appropriately, and reject malformed transaction identifiers. For new adapters, prefer a dedicated package or isolated module so chain SDK dependencies do not leak into the Notary core.
 
 The existing Solana-specific transaction helpers remain available under the Solana subpath. Existing calls to the four-argument Solana notarize overload continue to work, but new integrations should use the chain-neutral options object.
 
 ## Verify an anchor
 
-Verification accepts either historical V1 or current V2 receipts. It normalizes the input first, then independently checks the embedded memo against the actual SPL Memo Program instruction and fetches the live transaction status. The embedded status is never trusted.
+Verification accepts either historical V1 or current V2 receipts. It normalizes the input, validates the memo-to-digest relationship, and delegates transaction retrieval, exact memo comparison, and live finality checks to the adapter registered for the receipt's chain. The embedded status is never trusted.
 
     const anchors = await MajikSignature.getChainAnchors(notarizedFile);
     const result = await MajikNotary.verifyOnChain(anchors[0], rpc);
@@ -254,7 +254,7 @@ See [SECURITY.md](SECURITY.md) for the package-specific security policy.
 | @majikah/majik-signature | Signs, seals, verifies, and stores V2 anchor receipts in the file envelope |
 | @majikah/majik-notary | Normalizes receipt versions and submits/verifies external chain transactions |
 | Chain adapter | Submits and verifies the chain-native transaction carrying the Notary memo commitment |
-| Application | Supplies signer, RPC endpoint, network, and signer-trust decisions |
+| Application | Supplies adapter-specific client/signer context, network selection, and signer-trust decisions |
 
 ## Development
 
