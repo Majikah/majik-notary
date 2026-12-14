@@ -1,7 +1,7 @@
 {
   "name": "@majikah/majik-notary",
   "type": "module",
-  "description": "Chain-agnostic blockchain notarization library for Majik Signature. Creates independently verifiable proof-of-existence by anchoring sealed file hashes on-chain, with an initial implementation using the Solana blockchain.",
+  "description": "Chain-agnostic blockchain notarization and proof-of-existence for sealed Majik Signature files, with versioned protocols and chain adapters.",
   "version": "1.0.0",
   "license": "Apache-2.0",
   "author": "Zelijah",
@@ -13,6 +13,26 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol/index.d.ts",
+      "import": "./dist/protocol/index.js",
+      "default": "./dist/protocol/index.js"
+    },
+    "./protocol/v1": {
+      "types": "./dist/protocol/v1/index.d.ts",
+      "import": "./dist/protocol/v1/index.js",
+      "default": "./dist/protocol/v1/index.js"
+    },
+    "./protocol/v2": {
+      "types": "./dist/protocol/v2/index.d.ts",
+      "import": "./dist/protocol/v2/index.js",
+      "default": "./dist/protocol/v2/index.js"
+    },
+    "./chains/solana": {
+      "types": "./dist/chains/solana/index.d.ts",
+      "import": "./dist/chains/solana/index.js",
+      "default": "./dist/chains/solana/index.js"
     }
   },
   "files": [
@@ -46,6 +66,8 @@
     "timestamping",
     "document-signing",
     "file-signing",
+    "protocol-versioning",
+    "crypto-agility",
     "solana",
     "spl-memo",
     "solana-memo",
