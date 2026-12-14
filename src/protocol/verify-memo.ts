@@ -14,6 +14,14 @@ import {
   parseMemoV2,
 } from "./v2/memo.js";
 
+/**
+ * Result of validating a receipt memo against its digest.
+ *
+ * Exactly one property is present: `memo` on success or `reason` on failure.
+ *
+ * @property memo - Original memo string when it is valid and matches the digest.
+ * @property reason - Explanation when the memo is malformed or mismatches the digest.
+ */
 export type AnchorMemoResolution =
   | { readonly memo: string }
   | { readonly reason: string };

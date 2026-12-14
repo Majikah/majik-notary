@@ -30,9 +30,13 @@ export const MAJIK_NOTARY_MEMO_V2_DOMAIN = "majik-notary-v-2:";
  */
 export type NotaryMemoDigestInput = string | HashEntry | MajikHash;
 
-/** Parsed V2 memo. The digest is canonical MajikHash JSON. */
+/**
+ * Parsed V2 memo contents with an algorithm-tagged digest.
+ */
 export interface ParsedNotaryMemoV2 {
+  /** Literal protocol discriminator `2`. */
   readonly version: 2;
+  /** Canonical hash algorithm identifier and lowercase digest value. */
   readonly digest: HashEntry;
 }
 
@@ -54,7 +58,9 @@ function normalizeDigest(input: NotaryMemoDigestInput): HashEntry {
  * Wire format:
  * majik-notary-v-2:{namespaced-algorithm-id}:{lowercase-hex-digest}
  *
- * @throws TypeError when the algorithm is unknown or the digest is invalid.
+ * @param sealDigest - Algorithm-tagged digest or legacy bare SHA3-512 hex input.
+ * @returns Canonical V2 memo string.
+ * @throws {TypeError} When the algorithm is unknown or the digest is invalid.
  */
 export function buildMemoV2(
   sealDigest: NotaryMemoDigestInput,
@@ -74,6 +80,9 @@ export function buildMemoV2(
  * The algorithm identifier may itself contain a colon, so the digest
  * delimiter is located from the right. MajikHash performs strict algorithm
  * and digest-length validation; uppercase or non-canonical hex is rejected.
+ *
+ * @param memo - Raw memo string retrieved from a chain transaction.
+ * @returns Parsed V2 memo, or `null` when malformed or unsupported.
  */
 export function parseMemoV2(memo: string): ParsedNotaryMemoV2 | null {
   if (
@@ -106,5 +115,9 @@ export function parseMemoV2(memo: string): ParsedNotaryMemoV2 | null {
   }
 }
 
-/** Current-version shorthand for integrations importing the V2 subpath. */
+/**
+ * Current-version shorthand for integrations importing the V2 subpath.
+ *
+ * Equivalent to `buildMemoV2`.
+ */
 export const buildMemo = buildMemoV2;

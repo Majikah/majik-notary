@@ -14,7 +14,12 @@ import type {
 
 import { parseMemoV1 } from "./memo.js";
 
-/** Historical Majik Signature / Majik Notary V1 anchor shape. */
+/**
+ * Historical Majik Signature / Majik Notary V1 anchor shape.
+ *
+ * The V1 payload nests the chain, network, and SHA3-512 digest. New receipts
+ * should use the canonical V2 representation instead.
+ */
 export type LegacyNotaryAnchorV1 = MajikChainAnchor;
 
 const VALID_STATUSES = new Set([
@@ -63,6 +68,9 @@ function isNullableTimestamp(value: unknown): value is string | null {
  *
  * @throws TypeError when the input is malformed or its memo does not commit
  * to the same SHA3-512 digest as the historical receipt.
+ *
+ * @param input - Untrusted legacy receipt object.
+ * @returns Frozen canonical V2 receipt preserving the committed transaction data.
  */
 export function migrateV1AnchorToV2(input: unknown): ChainAnchorV2 {
   if (!isRecord(input) || input.version !== 1) {

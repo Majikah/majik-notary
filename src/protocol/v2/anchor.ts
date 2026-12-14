@@ -53,6 +53,10 @@ function isNullableTimestamp(value: unknown): value is string | null {
  * allowlist. Any hash algorithm registered by Majik Signature is therefore
  * eligible for the V2 receipt model; chain memo adapters may impose additional
  * protocol-specific restrictions when verifying an on-chain transaction.
+ *
+ * @param input - Untrusted V2 receipt-like object.
+ * @returns A frozen, validated V2 receipt with a canonical digest.
+ * @throws {TypeError} If receipt fields are malformed or the digest is unsupported.
  */
 export function normalizeV2Anchor(input: unknown): ChainAnchorV2 {
   if (
