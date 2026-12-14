@@ -65,17 +65,22 @@ function isNullableTimestamp(value: unknown): value is string | null {
  * to the same SHA3-512 digest as the historical receipt.
  */
 export function migrateV1AnchorToV2(input: unknown): ChainAnchorV2 {
-  if (
-    !isRecord(input) ||
-    input.version !== 1 ||
-    !isRecord(input.payload) ||
-    !isRecord(input.payload.digest)
-  ) {
+  if (!isRecord(input) || input.version !== 1) {
     throw new TypeError("Not a valid Majik Notary V1 anchor");
   }
 
-  const payload = input.payload;
-  const digest = payload.digest;
+  const payloadValue = input.payload;
+  if (!isRecord(payloadValue)) {
+    throw new TypeError("Majik Notary V1 anchor has no valid payload");
+  }
+
+  const digestValue = payloadValue.digest;
+  if (!isRecord(digestValue)) {
+    throw new TypeError("Majik Notary V1 anchor has no valid digest");
+  }
+
+  const payload = payloadValue;
+  const digest = digestValue;
 
   if (
     !isNonEmptyString(input.id) ||
