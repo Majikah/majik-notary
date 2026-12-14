@@ -11,11 +11,6 @@
 
 ---
 
-> [!IMPORTANT]
-> **Early Access**
->
-> Majik Notary is under active development. Public APIs and end-user workflows have not yet been declared stable for general production use. Review the versioned API and security documentation before integrating.
-
 Majik Notary anchors algorithm-tagged seal digests from files sealed with [@majikah/majik-signature](https://www.npmjs.com/package/@majikah/majik-signature). Its core is chain-neutral: registered adapters submit commitments to a ledger and independently retrieve and verify them. Solana is the first built-in adapter.
 
 Majik Signature remains responsible for file signing, seal creation, and cryptographic verification. Notary verifies the seal before anchoring, creates a canonical memo, delegates the transaction to the selected adapter, and embeds the resulting chain receipt in the file envelope. **File contents are never uploaded or sent to a chain RPC by this library.**
