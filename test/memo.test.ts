@@ -15,7 +15,7 @@ describe("Notary memo compatibility", () => {
     );
   });
 
-  it("accepts an algorithm-tagged SHA3-512 hash entry", () => {
+  it("accepts the algorithm-tagged SHA3-512 V2 seal digest", () => {
     expect(
       buildMemo({ alg: HASH_ALGORITHM_ID.SHA3_512, hash: canonicalSealHash }),
     ).toBe(`${MAJIK_NOTARY_MEMO_DOMAIN}${sealHash.toLowerCase()}`);

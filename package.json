@@ -1,7 +1,7 @@
 {
   "name": "@majikah/majik-notary",
   "type": "module",
-  "description": "Chain-agnostic blockchain notarization and proof-of-existence for sealed Majik Signature files, with versioned protocols and chain adapters.",
+  "description": "Chain-agnostic blockchain notarization for sealed Majik Signature files, with versioned memo protocols and pluggable chain adapters.",
   "version": "1.0.0",
   "license": "Apache-2.0",
   "author": "Zelijah",
@@ -33,6 +33,16 @@
       "types": "./dist/chains/solana/index.d.ts",
       "import": "./dist/chains/solana/index.js",
       "default": "./dist/chains/solana/index.js"
+    },
+    "./chains": {
+      "types": "./dist/chains/index.d.ts",
+      "import": "./dist/chains/index.js",
+      "default": "./dist/chains/index.js"
+    },
+    "./chains/solana/adapter": {
+      "types": "./dist/chains/solana/adapter.d.ts",
+      "import": "./dist/chains/solana/adapter.js",
+      "default": "./dist/chains/solana/adapter.js"
     }
   },
   "files": [
@@ -74,7 +84,11 @@
     "@solana/kit",
     "majikah",
     "majik-signature",
-    "majik-notary"
+    "majik-notary",
+    "chain-adapter",
+    "multi-chain",
+    "blockchain-adapter",
+    "chain-agnostic"
   ],
   "homepage": "https://github.com/Majikah/majik-notary#readme",
   "bugs": {

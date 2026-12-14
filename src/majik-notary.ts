@@ -1,8 +1,8 @@
 /**
- * MajikNotary — public facade for chain anchoring of sealed Majik Signature files.
+ * MajikNotary — chain-neutral facade for anchoring sealed Majik Signature files.
  *
- * The facade is intentionally stable. Protocol-versioned code lives under
- * ./protocol and chain-specific RPC code lives under ./chains.
+ * Chain-specific submission and verification live in registered adapters.
+ * Memo and receipt protocol handling remains independent from chain adapters.
  */
 
 import { MajikSignature } from "@majikah/majik-signature";
@@ -15,17 +15,12 @@ import type {
 } from "@majikah/majik-signature";
 import type { KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
 
-import { NOTARY_CHAIN, type NotaryNetwork } from "./chains/solana/constants.js";
 import {
-  buildRegisterTransaction,
-  fetchOnChainMemo,
-  pollConfirmation,
-  submitTransaction,
-  toKitSignature,
-} from "./chains/solana/index.js";
-import {
-  buildMemoV1,
-} from "./protocol/v1/memo.js";
+  chainAdapterRegistry,
+  type ChainAdapter,
+} from "./chains/index.js";
+import type { NotaryNetwork } from "./chains/solana/constants.js";
+import { buildMemoV1 } from "./protocol/v1/memo.js";
 import { buildMemoV2 } from "./protocol/v2/memo.js";
 import { resolveAnchorMemo } from "./protocol/verify-memo.js";
 import {
@@ -37,7 +32,26 @@ import {
 /** Latest V2 anchor or historical V1 anchor accepted by verification APIs. */
 export type NotaryAnchor = ChainAnchorV2 | MajikChainAnchor;
 
-/** Public API for Solana-based chain anchoring of Majik Signature files. */
+/** Options for chain-neutral notarization through a registered adapter. */
+export interface ChainNotarizeOptions<TContext = unknown> {
+  /** Registered chain identifier, e.g. solana or an application adapter ID. */
+  readonly chain: string;
+  /** Adapter-supported network identifier. */
+  readonly network: string;
+  /** Chain-specific RPC/client and signer context. */
+  readonly context: TContext;
+  readonly pollIntervalMs?: number;
+  readonly timeoutMs?: number;
+}
+
+/** Options retained for the legacy Solana convenience overload. */
+export interface LegacySolanaNotarizeOptions {
+  readonly network: NotaryNetwork;
+  readonly pollIntervalMs?: number;
+  readonly timeoutMs?: number;
+}
+
+/** Public API for chain-neutral anchoring of sealed Majik Signature files. */
 export class MajikNotary {
   /**
    * Build the current V2 algorithm-tagged on-chain memo.
@@ -65,6 +79,19 @@ export class MajikNotary {
     return buildMemoV1(sealHash);
   }
 
+  /** Register an adapter for a new or application-provided chain. */
+  static registerChainAdapter<TContext>(
+    adapter: ChainAdapter<TContext>,
+  ): ChainAdapter<TContext> {
+    chainAdapterRegistry.register(adapter);
+    return adapter;
+  }
+
+  /** Return the registered chain/network combinations. */
+  static listChainAdapters() {
+    return chainAdapterRegistry.list();
+  }
+
   /**
    * Return the version of a supported Notary receipt.
    * This performs structural version detection only.
@@ -89,15 +116,15 @@ export class MajikNotary {
   }
 
   /**
-   * Verify a V2 anchor or a historical V1 anchor against Solana.
+   * Verify a receipt using the adapter registered for anchor.chain.
    *
-   * Legacy inputs are normalized first. Verification then checks the original
-   * transaction memo bytes and live transaction status from the supplied RPC.
-   * The embedded status is descriptive and is not trusted.
+   * The context is adapter-specific. For Solana, pass either the historical
+   * raw Rpc<SolanaRpcApi> object or { rpc }. Other adapters define their own
+   * context types and verification behavior.
    */
   static async verifyOnChain(
     anchor: NotaryAnchor,
-    rpc: Rpc<SolanaRpcApi>,
+    context: unknown,
   ): Promise<{ valid: boolean; reason?: string }> {
     let canonicalAnchor: ChainAnchorV2;
 
@@ -113,77 +140,112 @@ export class MajikNotary {
       };
     }
 
-    if (canonicalAnchor.chain !== NOTARY_CHAIN) {
-      return {
-        valid: false,
-        reason: "Unsupported anchor chain '" + canonicalAnchor.chain + "'",
-      };
-    }
-
     const expected = resolveAnchorMemo(canonicalAnchor);
     if ("reason" in expected) {
       return { valid: false, reason: expected.reason };
     }
 
-    const txSignature = toKitSignature(canonicalAnchor.txSignature);
-    const onChainMemo = await fetchOnChainMemo(txSignature, rpc);
-    if (onChainMemo === null) {
+    let adapter: ChainAdapter<unknown>;
+    try {
+      adapter = chainAdapterRegistry.resolve(
+        canonicalAnchor.chain,
+        canonicalAnchor.network,
+      );
+    } catch (error) {
       return {
         valid: false,
         reason:
-          "Transaction not found or no valid SPL Memo instruction exists on-chain",
+          error instanceof Error
+            ? error.message
+            : "No compatible chain adapter is registered",
       };
     }
 
-    if (onChainMemo !== expected.memo) {
-      return {
-        valid: false,
-        reason: "On-chain memo does not match the claimed seal digest",
-      };
-    }
-
-    const confirmation = await pollConfirmation(txSignature, rpc);
-    if (
-      confirmation.status === "pending" ||
-      confirmation.status === "failed"
-    ) {
-      return {
-        valid: false,
-        reason: "Transaction status is currently '" + confirmation.status + "'",
-      };
-    }
-
-    return { valid: true };
+    return adapter.verifyAnchor({
+      anchor: canonicalAnchor,
+      expectedMemo: expected.memo,
+      context,
+    });
   }
 
   /**
-   * Notarize an already-signed and sealed V2 file.
+   * Chain-neutral notarization API.
    *
-   * The network is explicit so the caller cannot accidentally label a
-   * Mainnet transaction as Devnet (or vice versa). The caller must ensure that
-   * the supplied RPC endpoint belongs to the selected network.
-   *
-   * Only the seal digest and protocol memo are sent on-chain; file bytes are
-   * never uploaded by this library. New receipts always use V2.
+   * Register an adapter first, then supply its chain, network, and adapter-
+   * specific context. The core verifies the seal and digest, constructs the
+   * V2 memo, delegates submission to the adapter, and stores a canonical V2
+   * receipt in the file envelope.
    */
-  static async notarize(
+  static notarize<TContext>(
+    file: Blob,
+    options: ChainNotarizeOptions<TContext>,
+  ): Promise<{ blob: Blob; anchor: ChainAnchorV2 }>;
+
+  /**
+   * Historical Solana convenience overload.
+   *
+   * @deprecated Prefer the chain-neutral options overload and provide
+   * { chain: "solana", network, context: { feePayerSigner, rpc } }.
+   */
+  static notarize(
     file: Blob,
     feePayerSigner: KeyPairSigner,
     rpc: Rpc<SolanaRpcApi>,
-    options: {
-      network: NotaryNetwork;
-      pollIntervalMs?: number;
-      timeoutMs?: number;
-    },
+    options: LegacySolanaNotarizeOptions,
+  ): Promise<{ blob: Blob; anchor: ChainAnchorV2 }>;
+
+  static async notarize(
+    file: Blob,
+    optionsOrSigner: ChainNotarizeOptions<unknown> | KeyPairSigner,
+    legacyRpc?: Rpc<SolanaRpcApi>,
+    legacyOptions?: LegacySolanaNotarizeOptions,
+  ): Promise<{ blob: Blob; anchor: ChainAnchorV2 }> {
+    if (legacyOptions) {
+      if (!legacyRpc) {
+        throw new TypeError("A Solana RPC client is required");
+      }
+      return this.notarizeWithChain(file, {
+        chain: "solana",
+        network: legacyOptions.network,
+        context: {
+          rpc: legacyRpc,
+          feePayerSigner: optionsOrSigner as KeyPairSigner,
+        },
+        pollIntervalMs: legacyOptions.pollIntervalMs,
+        timeoutMs: legacyOptions.timeoutMs,
+      });
+    }
+
+    if (
+      optionsOrSigner === null ||
+      typeof optionsOrSigner !== "object" ||
+      !("chain" in optionsOrSigner) ||
+      !("network" in optionsOrSigner) ||
+      !("context" in optionsOrSigner)
+    ) {
+      throw new TypeError("Chain notarization options are required");
+    }
+
+    return this.notarizeWithChain(file, optionsOrSigner);
+  }
+
+  /** Explicitly named alias for callers that prefer discoverable chain APIs. */
+  static async notarizeWithChain<TContext>(
+    file: Blob,
+    options: ChainNotarizeOptions<TContext>,
   ): Promise<{ blob: Blob; anchor: ChainAnchorV2 }> {
     if (
       !options ||
-      (options.network !== "devnet" && options.network !== "mainnet-beta")
+      typeof options.chain !== "string" ||
+      typeof options.network !== "string"
     ) {
-      throw new TypeError(
-        "A supported Solana network must be supplied explicitly",
-      );
+      throw new TypeError("A supported chain and network must be supplied");
     }
+
+    const adapter = chainAdapterRegistry.resolve<TContext>(
+      options.chain,
+      options.network,
+    );
 
     const sealVerification = await MajikSignature.verifySeal(file);
     if (!sealVerification.valid) {
@@ -206,44 +268,45 @@ export class MajikNotary {
     }
 
     const memo = buildMemoV2(sealInfo.hash);
-    const built = await buildRegisterTransaction(memo, feePayerSigner, rpc);
-    const txSignature = await submitTransaction(built, rpc);
+    const submission = await adapter.submitAnchor({
+      chain: options.chain,
+      network: options.network,
+      digest: sealInfo.hash,
+      memo,
+      context: options.context,
+      pollIntervalMs: options.pollIntervalMs ?? 1000,
+      timeoutMs: options.timeoutMs ?? 30_000,
+    });
 
-    const pollIntervalMs = options.pollIntervalMs ?? 1000;
-    const timeoutMs = options.timeoutMs ?? 30_000;
-    const startedAt = Date.now();
-
-    let confirmation = await pollConfirmation(txSignature, rpc);
-    while (confirmation.status === "pending") {
-      if (Date.now() - startedAt > timeoutMs) {
-        throw new Error(
-          "Anchor transaction " +
-            txSignature +
-            " did not confirm within " +
-            timeoutMs +
-            "ms",
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-      confirmation = await pollConfirmation(txSignature, rpc);
-    }
-
-    if (confirmation.status === "failed") {
-      throw new Error("Anchor transaction " + txSignature + " failed");
+    if (
+      typeof submission.txSignature !== "string" ||
+      submission.txSignature.length === 0 ||
+      (submission.inclusionHeight !== null &&
+        (!Number.isSafeInteger(submission.inclusionHeight) ||
+          submission.inclusionHeight < 0)) ||
+      (submission.blockTime !== null &&
+        (!Number.isSafeInteger(submission.blockTime) ||
+          submission.blockTime < 0)) ||
+      (submission.status !== "confirmed" &&
+        submission.status !== "finalized")
+    ) {
+      throw new TypeError(
+        "Chain adapter returned an invalid or unconfirmed anchor submission",
+      );
     }
 
     const anchor: ChainAnchorV2 = {
       version: 2,
       id: crypto.randomUUID(),
-      chain: NOTARY_CHAIN,
+      chain: options.chain,
       network: options.network,
       digest: sealInfo.hash,
       memo,
-      txSignature,
-      slot: confirmation.slot ?? null,
-      blockTime: confirmation.blockTime ?? null,
-      confirmedAt: new Date().toISOString(),
-      status: confirmation.status,
+      txSignature: submission.txSignature,
+      slot: submission.inclusionHeight,
+      blockTime: submission.blockTime,
+      confirmedAt: submission.confirmedAt ?? new Date().toISOString(),
+      status: submission.status,
     };
 
     // Normalize even newly created records so one canonical path owns output.

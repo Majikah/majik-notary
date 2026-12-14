@@ -1,9 +1,9 @@
 /**
  * Majik Notary memo protocol V1.
  *
- * This is a historical on-chain wire contract, not the current memo writer.
- * Its prefix and SHA3-512 digest encoding are immutable because already-
- * confirmed Solana transactions contain these exact bytes.
+ * This is a historical on-chain wire contract, not the current anchor-record
+ * schema. Its prefix and SHA3-512 digest encoding are immutable because
+ * already-confirmed Solana transactions contain these exact bytes.
  *
  * New receipt schemas may wrap this memo, but must never rewrite it.
  */
@@ -18,10 +18,10 @@ import type {
   MajikHash,
 } from "@majikah/majik-signature";
 
-/** The immutable version of the historical on-chain memo contract. */
+/** The immutable version of the currently deployed on-chain memo contract. */
 export const NOTARY_MEMO_PROTOCOL_VERSION = 1 as const;
 
-/** Input accepted by the historical Signature-owned V1 memo builder. */
+/** Input accepted by the current Signature-owned canonical memo builder. */
 export type SealDigestInput = string | HashEntry | MajikHash;
 
 /** Parsed V1 memo data. The digest is always normalized to lowercase hex. */
@@ -31,7 +31,7 @@ export interface ParsedNotaryMemoV1 {
 }
 
 /**
- * Build the historical V1 on-chain memo through Majik Signature's canonical
+ * Build the deployed V1 on-chain memo through Majik Signature's canonical
  * implementation. V1 is intentionally limited to SHA3-512.
  */
 export function buildMemoV1(
@@ -66,8 +66,8 @@ export function parseMemoV1(memo: string): ParsedNotaryMemoV1 | null {
 }
 
 /**
- * V1-subpath compatibility alias. Root-package integrations should use the
- * latest buildMemo() export; this versioned subpath remains V1-only.
+ * Backward-compatible memo builder. New integrations should prefer
+ * buildMemoV1() to make the wire-protocol version explicit.
  */
 export function buildMemo(
   sealDigest: SealDigestInput,
